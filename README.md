@@ -6,7 +6,37 @@
 > Perishable Save simulates a network of dark stores, learns real demand from sales that are cut short by stockouts,
 > and orders each SKU at the quantity that balances the cost of a stockout against the cost of waste.
 
-**Status:** 🚧 Planning → Phase 0
+**Status:** ✅ Phase 0–2 done (synthetic world + inventory simulator) → next: Phase 3 baselines
+
+---
+
+## Quickstart
+
+```bash
+python -m venv .venv
+.venv/Scripts/activate            # Windows  (macOS/Linux: source .venv/bin/activate)
+pip install -e ".[dev]"
+
+python -m perishable_save all     # generate world -> simulate P0 -> figures  (~15 s)
+pytest                            # 21 tests: conservation, censoring, determinism, ...
+```
+
+Individual steps: `python -m perishable_save generate | simulate --policy p0 | plots`
+(or `make data | sim | plots`).
+
+### Where we are: the gut-feel baseline (P0)
+
+| Metric | Value |
+|---|---|
+| Waste (expired + damaged) | **8.8%** of stock |
+| Fill rate (sold / true demand) | 97.2% |
+| Hours with an empty shelf | 4.1% |
+| Write-offs over 1 year, 4 stores | ₹29.8 lakh |
+
+So the gut-feel store wastes food **and** still runs out. Later phases aim to fix both at once.
+
+![P0 scorecard](reports/figures/p2_03_category_scorecard.png)
+![Inventory timeline](reports/figures/p2_01_inventory_timeline.png)
 
 ---
 
@@ -158,13 +188,15 @@ Record the `stockout_hour` when on-hand stock hits zero.
 
 | File | Grain | Columns (key) |
 |---|---|---|
-| `stores.csv` | store | store_id, profile, area_sqft, cold_storage_capacity |
-| `skus.csv` | sku | sku_id, name, category, shelf_life, unit_cost, mrp, case_pack, moq, lead_time |
-| `calendar.csv` | day | date, dow, is_festival, festival_name, is_rain, is_match_day, is_salary_week |
-| `sales_hourly.csv` | store×sku×hour | observed units, price, promo_flag, on_hand_end, **stockout_flag** |
-| `true_demand_hourly.csv` | store×sku×hour | true units (**hidden**: used only for evaluation) |
-| `receipts.csv` | batch | store, sku, qty, received_at, expiry_date |
+| `stores.csv` | store | store_id, profile, area_sqft, fefo_compliance, cold_storage_capacity |
+| `skus.csv` | sku | sku_id, name, category, shelf_life_days, unit_cost, mrp, case_pack, moq, lead_time_days |
+| `calendar.csv` | day | date, dow, is_festival, festival_name, is_rain, is_heavy_rain, is_match_day, is_salary_week |
+| `sales_hourly.parquet` | store×sku×hour | units_sold, price, promo_flag, on_hand_end, **stockout_flag** |
+| `true_demand_hourly.parquet` | store×sku×hour | true_demand, expected_demand (**hidden**: used only for evaluation) |
+| `orders.csv` | store×sku×day | qty_suggested (before rounding), qty_ordered, due_date, policy |
+| `receipts.csv` | batch | store_id, sku_id, received_at, qty_received, qty_rejected_no_space, shelf_life_remaining_days, expiry_date |
 | `waste_log.csv` | store×sku×day | units_expired, units_damaged, write_off_value |
+| `summary_p0.json`, `kpi_by_pair_p0.csv` | - | KPIs (computed using the hidden truth) |
 
 **Scale:** 4 stores × 40 SKUs × 365 days × 24 hours ≈ **1.4 M hourly rows**. That's small enough for pandas or polars on a laptop.
 
@@ -176,7 +208,7 @@ Record the `stockout_hour` when on-hand stock hits zero.
 
 | # | Policy | Description | Purpose |
 |---|---|---|---|
-| P0 | **Gut feel** | Yesterday's sales + 20% buffer | Mimics today's manual ordering; produces the "historical" data |
+| P0 | **Gut feel** | Today's sales + 60% buffer, ×1.5 after a stock-out, minus stock on hand and on order | Mimics today's manual ordering; produces the "historical" data |
 | P1 | **Moving average + safety stock** | 7-day MA + z·σ, rounded up to case pack | Standard textbook baseline |
 | P2 | **Newsvendor (naive)** | Quantile forecast trained on **raw sales**, ordered at the critical ratio | Shows that ignoring censoring hurts |
 | P3 | **Newsvendor (demand recovered)** | Same, but trained on demand **corrected for stockouts** | The core contribution |
@@ -221,27 +253,27 @@ Because the true demand is known, each approach is scored on **how close it gets
 
 Each phase ends with a **concrete artifact** you can show. Times assume about 10–12 hrs/week.
 
-### Phase 0: Setup (Days 1–2)
-- [ ] Init git repo, `pyproject.toml` / `requirements.txt`, `.gitignore`, pre-commit (ruff, black)
-- [ ] Folder skeleton (see §9)
-- [ ] `configs/sim.yaml` with stores, SKUs and the seed
+### Phase 0: Setup (Days 1–2) ✅
+- [x] Init git repo, `pyproject.toml` / `requirements.txt`, `.gitignore`, pre-commit (ruff)
+- [x] Folder skeleton (see §9)
+- [x] `configs/sim.yaml` with stores, SKUs and the seed (validated with pydantic)
 - **Done when:** `python -m perishable_save --help` runs
 
-### Phase 1: Synthetic Data Generator (Week 1)
-- [ ] SKU and store catalogue with realistic Indian prices and shelf lives
-- [ ] Calendar with festivals, rain, match days and salary weeks
-- [ ] True demand generator (§5.2)
-- [ ] Sanity plots: weekly pattern, hourly curve per store type, Diwali spike, rain effect
-- **Done when:** `make data` produces `true_demand_hourly.csv` and the plots look believable
+### Phase 1: Synthetic Data Generator (Week 1) ✅
+- [x] SKU and store catalogue with realistic Indian prices and shelf lives (4 stores, 40 SKUs)
+- [x] Calendar with festivals, rain (Markov chain), match days and salary weeks
+- [x] True demand generator (§5.2): Negative Binomial, about 1.2M units/year, generated in under 1 s
+- [x] Sanity plots: weekly pattern, hourly curve per store type, paneer year with festivals, rain effect, seasonal fruit (`reports/figures/p1_*.png`)
+- **Done when:** `make data` produces `true_demand_hourly.parquet` and the plots look believable
 - 📣 **Post #1:** "Built a simulator of a Bengaluru-style dark store network. Here's what a year of paneer demand looks like."
 
-### Phase 2: Inventory Simulator (Week 2)
-- [ ] Batch-level inventory (each receipt has its own expiry)
-- [ ] Hourly loop: receive → sell (FEFO with compliance probability) → expire → record
-- [ ] Supplier lead time, MOQ, case pack and cold storage cap
-- [ ] Run P0 (gut feel) to produce **censored sales** and a waste log
-- [ ] Unit tests: inventory is conserved, nothing sells past expiry, no negative stock
-- **Done when:** the P0 run produces realistic waste (8–15% for fresh items) and visible stockouts
+### Phase 2: Inventory Simulator (Week 2) ✅
+- [x] Batch-level inventory (each receipt has its own expiry, held as vectorised freshness buckets)
+- [x] Hourly loop: receive → sell (FEFO with compliance probability) → damage → expire → order
+- [x] Supplier lead time, MOQ, case pack and cold storage cap, plus heavy-rain delivery delays
+- [x] Run P0 (gut feel) to produce **censored sales** and a waste log (full year in about 2 s)
+- [x] Unit tests: inventory is conserved, nothing sells past expiry, no negative stock, sales are cut short only when the shelf is empty, results are deterministic
+- **Done when:** the P0 run produces realistic waste (8–15% for fresh items) and visible stockouts. **Result: 8.8% waste, 4.1% stock-out hours**
 - 📣 **Post #2:** "A gut-feel ordering policy wastes X% of bread AND stocks out Y hours a week. Both at once. Here's why."
 
 ### Phase 3: Baselines + Evaluation Harness (Week 3)
@@ -300,6 +332,8 @@ Perishable Save/
 │   ├── forecast/                # features, LightGBM quantile models
 │   ├── policy/                  # p0…p5
 │   ├── eval/                    # backtest, metrics, curves
+│   ├── reports/                 # figure generation
+│   ├── config.py                # pydantic-validated config
 │   └── cli.py
 ├── app/
 │   └── streamlit_app.py

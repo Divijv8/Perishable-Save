@@ -1,0 +1,10 @@
+numpy>=1.26
+pandas>=2.1
+pyarrow>=14
+matplotlib>=3.8
+pydantic>=2.5
+pyyaml>=6
+# dev
+pytest>=8
+ruff>=0.5
+pre-commit>=3

@@ -1,0 +1,238 @@
+# =====================================================================
+# Perishable Save - simulation config
+# Everything that shapes the synthetic world lives here. Same seed + same
+# config  ==>  byte-identical data.
+# =====================================================================
+
+seed: 42
+start_date: "2025-01-01"
+n_days: 365
+output_dir: data/raw
+
+# ---------------------------------------------------------------------
+# Dark stores. `category_mult` tilts demand per category; `sku_mult`
+# overrides for individual SKUs (e.g. premium stores sell more kiwi).
+# ---------------------------------------------------------------------
+stores:
+  - id: DS-01
+    name: Residential Hub
+    profile: residential
+    area_sqft: 3200
+    scale: 1.00
+    fefo_compliance: 0.85      # share of picks that correctly take the oldest batch
+    category_mult: {dairy: 1.30, bakery: 1.00, eggs_protein: 1.00, fruits: 1.00, vegetables: 1.30}
+    sku_mult: {}
+  - id: DS-02
+    name: Tech Park
+    profile: tech_park
+    area_sqft: 2600
+    scale: 0.80
+    fefo_compliance: 0.75
+    category_mult: {dairy: 0.70, bakery: 1.00, eggs_protein: 0.80, fruits: 1.40, vegetables: 0.50}
+    sku_mult: {}
+  - id: DS-03
+    name: Student Belt
+    profile: student
+    area_sqft: 2500
+    scale: 0.90
+    fefo_compliance: 0.70
+    category_mult: {dairy: 1.00, bakery: 1.40, eggs_protein: 1.60, fruits: 0.70, vegetables: 0.60}
+    sku_mult: {}
+  - id: DS-04
+    name: Premium Towers
+    profile: premium
+    area_sqft: 3000
+    scale: 0.60
+    fefo_compliance: 0.90
+    category_mult: {dairy: 1.00, bakery: 1.00, eggs_protein: 1.00, fruits: 1.50, vegetables: 0.90}
+    sku_mult: {SKU-008: 3.0, SKU-011: 2.0, SKU-014: 3.0, SKU-017: 3.0, SKU-018: 2.5, SKU-028: 3.0}
+
+# ---------------------------------------------------------------------
+# Store profiles: weekly shape, intra-day shape, month-of-year effects.
+# Hour peaks are circular gaussians: [centre_hour, width_hours, weight].
+# ---------------------------------------------------------------------
+profiles:
+  residential:
+    dow_mult: [0.95, 0.93, 0.95, 0.97, 1.02, 1.12, 1.18]     # Mon..Sun
+    hour_peaks: [[7.5, 1.5, 1.0], [19.0, 2.0, 1.2]]
+    hour_floor: 0.05
+    month_mult: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  tech_park:
+    dow_mult: [1.15, 1.15, 1.15, 1.12, 1.08, 0.70, 0.50]
+    hour_peaks: [[9.0, 1.0, 0.4], [13.0, 1.2, 1.0], [17.5, 1.5, 0.7]]
+    hour_floor: 0.02
+    month_mult: [1, 1, 1, 1, 1, 1, 1, 1, 1, 0.95, 1, 0.92]
+  student:
+    dow_mult: [1.00, 1.00, 1.00, 1.00, 1.05, 1.00, 0.95]
+    hour_peaks: [[9.0, 1.5, 0.5], [20.0, 2.0, 0.9], [23.5, 1.5, 1.0]]
+    hour_floor: 0.08
+    month_mult: [1, 1, 1.05, 1, 0.70, 0.65, 0.95, 1, 1, 1, 1.05, 0.85]   # summer vacation, exams
+  premium:
+    dow_mult: [0.95, 0.95, 0.95, 1.00, 1.05, 1.10, 1.15]
+    hour_peaks: [[8.0, 1.5, 0.9], [19.5, 2.0, 1.1]]
+    hour_floor: 0.04
+    month_mult: [1, 1, 1, 1, 0.92, 0.92, 1, 1, 1, 1, 1, 1]
+
+# Category tilt on the intra-day curve: peaks before 11:00 are multiplied by
+# `morning`, peaks at/after 17:00 by `evening`.
+category_hour_tilt:
+  dairy:        {morning: 1.8, evening: 1.0}
+  bakery:       {morning: 1.8, evening: 1.0}
+  eggs_protein: {morning: 1.4, evening: 1.0}
+  fruits:       {morning: 1.0, evening: 1.0}
+  vegetables:   {morning: 0.8, evening: 1.4}
+
+# ---------------------------------------------------------------------
+# Category-level supply/behaviour parameters
+#   freshness_at_receipt: share of total shelf life left when it arrives
+#   damage_rate: daily share of on-hand units damaged / spoiled early
+#   dispersion: Negative Binomial r (lower = noisier)
+# ---------------------------------------------------------------------
+categories:
+  dairy:        {freshness_at_receipt: [0.60, 0.90], damage_rate: 0.002, dispersion: 8.0, elasticity: 0.8}
+  bakery:       {freshness_at_receipt: [0.70, 0.95], damage_rate: 0.004, dispersion: 5.0, elasticity: 1.2}
+  eggs_protein: {freshness_at_receipt: [0.70, 0.90], damage_rate: 0.005, dispersion: 6.0, elasticity: 1.0}
+  fruits:       {freshness_at_receipt: [0.50, 0.90], damage_rate: 0.012, dispersion: 4.0, elasticity: 1.8}
+  vegetables:   {freshness_at_receipt: [0.55, 0.90], damage_rate: 0.010, dispersion: 4.0, elasticity: 1.0}
+
+# ---------------------------------------------------------------------
+# SKU catalogue (~40 perishables). Prices in INR.
+#   base_daily: average units/day at a scale-1.0 store before multipliers
+#   season: optional 12 monthly multipliers (Jan..Dec)
+# ---------------------------------------------------------------------
+skus:
+  # ---- Dairy ----
+  - {id: SKU-001, name: Toned Milk 500ml,       category: dairy, shelf_life_days: 2,  unit_cost: 25, mrp: 28,  case_pack: 12, moq: 12, lead_time_days: 1, base_daily: 120, rain_sens: 0.10}
+  - {id: SKU-002, name: Full Cream Milk 500ml,  category: dairy, shelf_life_days: 2,  unit_cost: 30, mrp: 34,  case_pack: 12, moq: 12, lead_time_days: 1, base_daily: 60,  rain_sens: 0.10}
+  - {id: SKU-003, name: Curd 400g,              category: dairy, shelf_life_days: 7,  unit_cost: 32, mrp: 40,  case_pack: 12, moq: 12, lead_time_days: 1, base_daily: 40,  rain_sens: 0.05,
+     season: [0.85, 0.9, 1.0, 1.15, 1.3, 1.3, 1.1, 1.0, 1.0, 0.95, 0.9, 0.85]}
+  - {id: SKU-004, name: Paneer 200g,            category: dairy, shelf_life_days: 7,  unit_cost: 72, mrp: 90,  case_pack: 10, moq: 10, lead_time_days: 1, base_daily: 25,  rain_sens: 0.10}
+  - {id: SKU-005, name: Buttermilk 200ml,       category: dairy, shelf_life_days: 4,  unit_cost: 12, mrp: 15,  case_pack: 24, moq: 24, lead_time_days: 1, base_daily: 30,  rain_sens: -0.20,
+     season: [0.5, 0.6, 0.9, 1.4, 1.8, 1.6, 1.1, 1.0, 1.0, 0.9, 0.6, 0.5]}
+  - {id: SKU-006, name: Sweet Lassi 200ml,      category: dairy, shelf_life_days: 5,  unit_cost: 18, mrp: 25,  case_pack: 12, moq: 12, lead_time_days: 1, base_daily: 15,  rain_sens: -0.20,
+     season: [0.5, 0.6, 0.9, 1.4, 1.8, 1.6, 1.1, 1.0, 1.0, 0.9, 0.6, 0.5]}
+  - {id: SKU-007, name: Fresh Cream 200ml,      category: dairy, shelf_life_days: 10, unit_cost: 55, mrp: 70,  case_pack: 10, moq: 10, lead_time_days: 2, base_daily: 8,   rain_sens: 0.05}
+  - {id: SKU-008, name: Greek Yogurt 100g,      category: dairy, shelf_life_days: 14, unit_cost: 40, mrp: 55,  case_pack: 12, moq: 12, lead_time_days: 2, base_daily: 8,   rain_sens: 0.00}
+  # ---- Bakery ----
+  - {id: SKU-009, name: White Bread 400g,       category: bakery, shelf_life_days: 4, unit_cost: 35, mrp: 45,  case_pack: 10, moq: 10, lead_time_days: 1, base_daily: 35,  rain_sens: 0.25}
+  - {id: SKU-010, name: Brown Bread 400g,       category: bakery, shelf_life_days: 4, unit_cost: 45, mrp: 55,  case_pack: 10, moq: 10, lead_time_days: 1, base_daily: 20,  rain_sens: 0.20}
+  - {id: SKU-011, name: Multigrain Bread 400g,  category: bakery, shelf_life_days: 4, unit_cost: 55, mrp: 70,  case_pack: 6,  moq: 6,  lead_time_days: 1, base_daily: 8,   rain_sens: 0.15}
+  - {id: SKU-012, name: Pav 6pc,                category: bakery, shelf_life_days: 3, unit_cost: 25, mrp: 35,  case_pack: 10, moq: 10, lead_time_days: 1, base_daily: 25,  rain_sens: 0.35}
+  - {id: SKU-013, name: Burger Buns 4pc,        category: bakery, shelf_life_days: 4, unit_cost: 30, mrp: 40,  case_pack: 6,  moq: 6,  lead_time_days: 1, base_daily: 8,   rain_sens: 0.20}
+  - {id: SKU-014, name: Butter Croissant 2pc,   category: bakery, shelf_life_days: 3, unit_cost: 60, mrp: 90,  case_pack: 6,  moq: 6,  lead_time_days: 1, base_daily: 4,   rain_sens: 0.10}
+  # ---- Eggs & protein ----
+  - {id: SKU-015, name: Eggs 6pc,               category: eggs_protein, shelf_life_days: 14, unit_cost: 42, mrp: 54, case_pack: 10, moq: 10, lead_time_days: 2, base_daily: 30, rain_sens: 0.15,
+     season: [1.2, 1.1, 1.0, 0.9, 0.85, 0.85, 0.95, 1.0, 1.0, 1.0, 1.1, 1.2]}
+  - {id: SKU-016, name: Eggs 12pc,              category: eggs_protein, shelf_life_days: 14, unit_cost: 80, mrp: 99, case_pack: 6,  moq: 6,  lead_time_days: 2, base_daily: 18, rain_sens: 0.15,
+     season: [1.2, 1.1, 1.0, 0.9, 0.85, 0.85, 0.95, 1.0, 1.0, 1.0, 1.1, 1.2]}
+  - {id: SKU-017, name: Tofu 200g,              category: eggs_protein, shelf_life_days: 10, unit_cost: 60, mrp: 80, case_pack: 6,  moq: 6,  lead_time_days: 2, base_daily: 4,  rain_sens: 0.00}
+  - {id: SKU-018, name: Brown Eggs 6pc,         category: eggs_protein, shelf_life_days: 14, unit_cost: 60, mrp: 75, case_pack: 6,  moq: 6,  lead_time_days: 2, base_daily: 5,  rain_sens: 0.10}
+  # ---- Fruits ----
+  - {id: SKU-019, name: Banana 6pc,             category: fruits, shelf_life_days: 4,  unit_cost: 30, mrp: 45,  case_pack: 10, moq: 10, lead_time_days: 1, base_daily: 35, rain_sens: -0.05}
+  - {id: SKU-020, name: Shimla Apple 4pc,       category: fruits, shelf_life_days: 14, unit_cost: 90, mrp: 130, case_pack: 6,  moq: 6,  lead_time_days: 2, base_daily: 15, rain_sens: -0.05,
+     season: [1.0, 0.9, 0.8, 0.7, 0.7, 0.7, 0.8, 1.1, 1.3, 1.3, 1.2, 1.1]}
+  - {id: SKU-021, name: Papaya 1pc,             category: fruits, shelf_life_days: 4,  unit_cost: 40, mrp: 60,  case_pack: 4,  moq: 4,  lead_time_days: 1, base_daily: 6,  rain_sens: -0.05}
+  - {id: SKU-022, name: Pomegranate 2pc,        category: fruits, shelf_life_days: 14, unit_cost: 80, mrp: 120, case_pack: 6,  moq: 6,  lead_time_days: 2, base_daily: 10, rain_sens: -0.05}
+  - {id: SKU-023, name: Green Grapes 500g,      category: fruits, shelf_life_days: 5,  unit_cost: 50, mrp: 80,  case_pack: 6,  moq: 6,  lead_time_days: 1, base_daily: 10, rain_sens: -0.10,
+     season: [0.8, 1.5, 1.8, 1.6, 0.8, 0.3, 0.2, 0.2, 0.2, 0.3, 0.5, 0.7]}
+  - {id: SKU-024, name: Alphonso Mango 1kg,     category: fruits, shelf_life_days: 5,  unit_cost: 90, mrp: 140, case_pack: 5,  moq: 5,  lead_time_days: 1, base_daily: 12, rain_sens: -0.10,
+     season: [0.05, 0.05, 0.3, 1.8, 2.5, 1.5, 0.3, 0.05, 0.05, 0.05, 0.05, 0.05]}
+  - {id: SKU-025, name: Watermelon 1pc,         category: fruits, shelf_life_days: 7,  unit_cost: 50, mrp: 80,  case_pack: 2,  moq: 2,  lead_time_days: 1, base_daily: 6,  rain_sens: -0.30,
+     season: [0.2, 0.4, 1.0, 1.8, 2.2, 1.6, 0.6, 0.4, 0.4, 0.4, 0.3, 0.2]}
+  - {id: SKU-026, name: Nagpur Orange 1kg,      category: fruits, shelf_life_days: 10, unit_cost: 70, mrp: 100, case_pack: 5,  moq: 5,  lead_time_days: 2, base_daily: 8,  rain_sens: -0.05,
+     season: [1.8, 1.6, 1.2, 0.6, 0.3, 0.2, 0.2, 0.3, 0.5, 0.9, 1.4, 1.8]}
+  - {id: SKU-027, name: Guava 500g,             category: fruits, shelf_life_days: 5,  unit_cost: 35, mrp: 55,  case_pack: 6,  moq: 6,  lead_time_days: 1, base_daily: 5,  rain_sens: -0.05}
+  - {id: SKU-028, name: Kiwi 3pc,               category: fruits, shelf_life_days: 14, unit_cost: 70, mrp: 110, case_pack: 6,  moq: 6,  lead_time_days: 2, base_daily: 3,  rain_sens: 0.00}
+  # ---- Vegetables & herbs ----
+  - {id: SKU-029, name: Tomato 1kg,             category: vegetables, shelf_life_days: 6,  unit_cost: 30, mrp: 45, case_pack: 10, moq: 10, lead_time_days: 1, base_daily: 40, rain_sens: 0.10}
+  - {id: SKU-030, name: Onion 1kg,              category: vegetables, shelf_life_days: 30, unit_cost: 30, mrp: 45, case_pack: 10, moq: 10, lead_time_days: 2, base_daily: 45, rain_sens: 0.20}
+  - {id: SKU-031, name: Potato 1kg,             category: vegetables, shelf_life_days: 30, unit_cost: 25, mrp: 38, case_pack: 10, moq: 10, lead_time_days: 2, base_daily: 40, rain_sens: 0.20}
+  - {id: SKU-032, name: Spinach 250g,           category: vegetables, shelf_life_days: 2,  unit_cost: 15, mrp: 25, case_pack: 10, moq: 10, lead_time_days: 1, base_daily: 15, rain_sens: 0.00,
+     season: [1.4, 1.3, 1.1, 0.8, 0.6, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4]}
+  - {id: SKU-033, name: Coriander 100g,         category: vegetables, shelf_life_days: 2,  unit_cost: 8,  mrp: 15, case_pack: 20, moq: 20, lead_time_days: 1, base_daily: 30, rain_sens: 0.10}
+  - {id: SKU-034, name: Mint 100g,              category: vegetables, shelf_life_days: 3,  unit_cost: 10, mrp: 18, case_pack: 10, moq: 10, lead_time_days: 1, base_daily: 10, rain_sens: 0.00}
+  - {id: SKU-035, name: Capsicum 500g,          category: vegetables, shelf_life_days: 6,  unit_cost: 30, mrp: 45, case_pack: 6,  moq: 6,  lead_time_days: 1, base_daily: 10, rain_sens: 0.05}
+  - {id: SKU-036, name: Cucumber 500g,          category: vegetables, shelf_life_days: 6,  unit_cost: 20, mrp: 32, case_pack: 10, moq: 10, lead_time_days: 1, base_daily: 15, rain_sens: -0.10,
+     season: [0.7, 0.8, 1.1, 1.4, 1.5, 1.3, 1.0, 1.0, 1.0, 0.9, 0.8, 0.7]}
+  - {id: SKU-037, name: Green Chilli 100g,      category: vegetables, shelf_life_days: 7,  unit_cost: 6,  mrp: 12, case_pack: 20, moq: 20, lead_time_days: 1, base_daily: 25, rain_sens: 0.30}
+  - {id: SKU-038, name: Ginger 200g,            category: vegetables, shelf_life_days: 20, unit_cost: 20, mrp: 32, case_pack: 10, moq: 10, lead_time_days: 2, base_daily: 15, rain_sens: 0.30}
+  - {id: SKU-039, name: Lemon 4pc,              category: vegetables, shelf_life_days: 12, unit_cost: 12, mrp: 20, case_pack: 10, moq: 10, lead_time_days: 2, base_daily: 20, rain_sens: -0.10,
+     season: [0.7, 0.8, 1.1, 1.5, 1.7, 1.4, 1.0, 0.9, 0.9, 0.9, 0.8, 0.7]}
+  - {id: SKU-040, name: Cauliflower 1pc,        category: vegetables, shelf_life_days: 4,  unit_cost: 30, mrp: 45, case_pack: 6,  moq: 6,  lead_time_days: 1, base_daily: 10, rain_sens: 0.05,
+     season: [1.5, 1.4, 1.1, 0.8, 0.6, 0.6, 0.6, 0.7, 0.8, 1.0, 1.3, 1.5]}
+
+# ---------------------------------------------------------------------
+# Indian festival calendar for 2025. `days_before` = run-up days that also
+# get the effect; `duration` = festival length in days.
+# Effects multiply demand; keys can be "all", a category, or a SKU id.
+# ---------------------------------------------------------------------
+festivals:
+  - {name: New Year's Day,   date: "2025-01-01", days_before: 0, duration: 1, effects: {all: 0.90}}
+  - {name: Holi,             date: "2025-03-14", days_before: 2, duration: 1, effects: {dairy: 1.30, SKU-004: 1.80, SKU-006: 1.60, fruits: 1.10}}
+  - {name: Eid al-Fitr,      date: "2025-03-31", days_before: 1, duration: 1, effects: {dairy: 1.40, SKU-007: 2.00, SKU-002: 1.60}}
+  - {name: Raksha Bandhan,   date: "2025-08-09", days_before: 1, duration: 1, effects: {dairy: 1.20, fruits: 1.15}}
+  - {name: Janmashtami,      date: "2025-08-16", days_before: 1, duration: 1, effects: {SKU-001: 1.40, SKU-002: 1.50, SKU-003: 1.50, SKU-007: 1.40}}
+  - {name: Ganesh Chaturthi, date: "2025-08-27", days_before: 1, duration: 2, effects: {fruits: 1.30, SKU-019: 1.60, dairy: 1.15}}
+  - {name: Navratri,         date: "2025-09-22", days_before: 0, duration: 9, effects: {SKU-030: 0.75, SKU-015: 0.60, SKU-016: 0.60, SKU-018: 0.60, fruits: 1.30, SKU-019: 1.50, SKU-031: 1.20, SKU-004: 1.20, SKU-003: 1.20}}
+  - {name: Dussehra,         date: "2025-10-02", days_before: 0, duration: 1, effects: {all: 1.15}}
+  - {name: Diwali,           date: "2025-10-20", days_before: 3, duration: 2, effects: {dairy: 1.40, SKU-004: 2.00, SKU-007: 1.80, fruits: 1.20}}
+  - {name: Christmas,        date: "2025-12-25", days_before: 1, duration: 1, effects: {bakery: 1.30, SKU-014: 2.00, SKU-007: 1.50}}
+  - {name: New Year's Eve,   date: "2025-12-31", days_before: 0, duration: 1, effects: {all: 1.25, eggs_protein: 1.20}}
+
+# ---------------------------------------------------------------------
+# Weather: rain follows a 2-state Markov chain with monthly base probability.
+# Rain lifts overall app demand (people don't step out) plus per-SKU
+# `rain_sens` (pakoda ingredients up, cold drinks down).
+# ---------------------------------------------------------------------
+weather:
+  rain_prob_by_month: [0.05, 0.05, 0.05, 0.08, 0.15, 0.45, 0.65, 0.60, 0.45, 0.20, 0.10, 0.05]
+  persistence: 0.55              # P(rain today | rain yesterday) boost
+  overall_rain_lift: 0.10        # +10% app demand on rainy days
+  heavy_rain_share: 0.30         # share of rainy days that are "heavy"
+  heavy_rain_extra_lift: 0.10
+  delivery_delay_prob_heavy: 0.15  # supply shock: chance a delivery slips a day
+
+# ---------------------------------------------------------------------
+# Other demand drivers
+# ---------------------------------------------------------------------
+salary_week:
+  days: 7                        # first N days of the month
+  lift: 0.07
+
+cricket:
+  season_start: "2025-03-22"     # IPL-style league window
+  season_end: "2025-06-03"
+  match_prob: 0.90
+  final_date: "2025-06-03"
+  final_lift_mult: 1.6
+  evening_hours: [19, 20, 21, 22, 23]
+  category_lift: {bakery: 0.20, eggs_protein: 0.15, vegetables: 0.05}
+  store_mult: {student: 1.6, residential: 1.0, tech_park: 0.6, premium: 0.8}
+
+promos:
+  per_sku_store_per_year: 6
+  length_days: [2, 4]
+  discount: [0.10, 0.25]
+
+trend:
+  annual_growth: 0.15            # quick commerce keeps growing
+
+noise:
+  day_sigma: 0.15                # store x sku x day lognormal shock
+  store_day_sigma: 0.07          # store-wide daily shock (shared by all SKUs)
+
+# ---------------------------------------------------------------------
+# Simulator parameters
+# ---------------------------------------------------------------------
+sim:
+  receipt_hour: 6                # supplier deliveries land at 06:00
+  order_cutoff_hour: 23          # orders placed after the 23:00 hour closes
+  cold_storage_days_of_cover: 5  # per-store capacity = N x avg daily units
+  initial_days_of_cover: 1.5
+
+policies:
+  p0:
+    # Calibrated so the "historical" store wastes ~9% of perishables while still
+    # running out ~4% of hours - typical of availability-obsessed quick commerce.
+    buffer: 0.60                 # "today's sales + 60%, availability is king"
+    panic_bump: 0.50             # extra if the item ran out today
