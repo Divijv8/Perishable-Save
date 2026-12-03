@@ -1,7 +1,9 @@
 # Convenience targets. On Windows without `make`, run the python commands directly.
 PY ?= python
 
-.PHONY: install data sim plots all test lint
+POLICY ?= p1
+
+.PHONY: install data sim plots eval all test lint
 
 install:
 	$(PY) -m pip install -e ".[dev]"
@@ -14,6 +16,9 @@ sim:             ## Phase 2: run the gut-feel (P0) policy -> censored sales, was
 
 plots:           ## Sanity + inventory figures -> reports/figures
 	$(PY) -m perishable_save plots
+
+eval:            ## Phase 3: P0 vs $(POLICY) on the test window + trade-off curve
+	$(PY) -m perishable_save eval --policies p0 $(POLICY)
 
 all:             ## Everything end-to-end
 	$(PY) -m perishable_save all

@@ -3,6 +3,7 @@
     python -m perishable_save generate              # Phase 1: world + true demand
     python -m perishable_save simulate --policy p0  # Phase 2: censored sales, waste log
     python -m perishable_save plots                 # figures -> reports/figures
+    python -m perishable_save eval --policies p0 p1 # Phase 3: test-window scores + curves
     python -m perishable_save all                   # everything
 """
 
@@ -82,6 +83,29 @@ def cmd_plots(args) -> None:
         print(f"  figure {p.relative_to(PROJECT_ROOT)}")
 
 
+def cmd_eval(args) -> None:
+    from perishable_save.eval import evaluate, format_table, write_report
+    from perishable_save.reports.eval_figures import make_eval_figures
+
+    cfg, world = _world(args)
+    t = time.perf_counter()
+    rep = evaluate(cfg, world, args.policies, baseline=args.baseline, do_sweep=not args.no_sweep)
+    print(f"[eval] test window {rep.window_dates[0]} -> {rep.window_dates[1]} "
+          f"({time.perf_counter() - t:.1f}s)\n")
+    print(format_table(rep))
+    for pol, ch in rep.headline["challengers"].items():
+        print(f"\n  >> {pol} vs {rep.baseline} at matched fill rate ({ch['param']}={ch['value']}): "
+              f"{ch['waste_reduction_pct']}% less waste, "
+              f"Rs {ch['waste_value_saved_inr']:,.0f} fewer write-offs, "
+              f"stock-out hours {ch['stockout_hours_change_pp']:+} pp, "
+              f"gross profit Rs {ch['gross_profit_change_inr']:+,.0f}")
+    out = PROJECT_ROOT / "data" / "sim" / "eval"
+    for name, p in write_report(rep, out).items():
+        print(f"  wrote {name:<12} {p.relative_to(PROJECT_ROOT)}")
+    for p in make_eval_figures(rep, PROJECT_ROOT / "reports" / "figures"):
+        print(f"  figure {p.relative_to(PROJECT_ROOT)}")
+
+
 def cmd_all(args) -> None:
     from perishable_save.data_gen import write_world
     from perishable_save.reports.figures import make_all
@@ -114,6 +138,12 @@ def main(argv: list[str] | None = None) -> None:
         if name == "simulate":
             sp.add_argument("--out", default=None, help="output folder override")
         sp.set_defaults(fn=fn)
+
+    ev = sub.add_parser("eval", help="Phase 3: score policies on the test window + trade-off curve")
+    ev.add_argument("--policies", nargs="+", default=["p0", "p1"])
+    ev.add_argument("--baseline", default="p0")
+    ev.add_argument("--no-sweep", action="store_true", help="skip the knob sweeps (fast)")
+    ev.set_defaults(fn=cmd_eval)
 
     args = ap.parse_args(argv)
     args.fn(args)

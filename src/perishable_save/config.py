@@ -140,8 +140,24 @@ class P0Params(BaseModel):
     panic_bump: float = 0.5
 
 
+class P1Params(BaseModel):
+    window_days: int = Field(default=7, ge=2)
+    service_level: float = Field(default=0.95, gt=0, lt=1)
+
+
 class Policies(BaseModel):
     p0: P0Params = P0Params()
+    p1: P1Params = P1Params()
+
+
+class Sweep(BaseModel):
+    param: str
+    values: list[float] = Field(min_length=2)
+
+
+class EvalParams(BaseModel):
+    test_start: date
+    sweeps: dict[str, Sweep] = {}
 
 
 class Config(BaseModel):
@@ -163,6 +179,7 @@ class Config(BaseModel):
     noise: Noise
     sim: SimParams
     policies: Policies = Policies()
+    eval: EvalParams | None = None
 
     @model_validator(mode="after")
     def _cross_checks(self) -> Config:

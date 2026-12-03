@@ -236,3 +236,19 @@ policies:
     # running out ~4% of hours - typical of availability-obsessed quick commerce.
     buffer: 0.60                 # "today's sales + 60%, availability is king"
     panic_bump: 0.50             # extra if the item ran out today
+  p1:
+    window_days: 7               # moving-average window over observed daily sales
+    service_level: 0.95          # z-score for safety stock = NormalInv(service_level)
+
+# ---------------------------------------------------------------------
+# Evaluation. Every policy is scored on the SAME held-out window so that
+# later, trained policies (P2+) compete on equal footing: train on
+# Jan-Sep, validate on Oct, test on Nov-Dec.
+# ---------------------------------------------------------------------
+eval:
+  test_start: "2025-11-01"
+  # Each policy's knob is swept to trace its waste vs fill-rate curve.
+  sweeps:
+    # (beyond ~+130% the cold room overflows and P0 starts rejecting deliveries)
+    p0: {param: buffer,        values: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.3]}
+    p1: {param: service_level, values: [0.50, 0.70, 0.80, 0.90, 0.95, 0.98, 0.99, 0.995, 0.999]}

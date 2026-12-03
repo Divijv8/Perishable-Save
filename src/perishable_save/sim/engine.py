@@ -168,6 +168,7 @@ def simulate(world: World, policy: Policy, seed_offset: int = 0) -> SimResult:
             inventory=inv.copy(),
             pipeline=arrivals[:, d + 1 : d + 2 + max_lead].copy(),
             lead_time=lead,
+            receipt_hour=receipt_hour,
         )
         raw = np.asarray(policy.order(state), dtype=float)
         q = round_orders(raw, case, moq)

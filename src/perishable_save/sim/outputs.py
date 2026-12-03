@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from perishable_save.sim.engine import SimResult
+from perishable_save.sim.metrics import kpis_by, window_kpis
 
 
 def _pair_ids(res: SimResult):
@@ -103,60 +104,23 @@ def waste_log_frame(res: SimResult) -> pd.DataFrame:
 # ----------------------------------------------------------------------------
 # KPIs (these use the hidden truth -> evaluation only)
 # ----------------------------------------------------------------------------
-def _kpis(mask: np.ndarray, res: SimResult) -> dict:
-    p = res.pairs
-    cost = p["unit_cost"].to_numpy()
-    price = res.world.price.reshape(len(p), -1)
-    sold_d = res.sold.sum(axis=2)
-    demand_d = res.true_demand.sum(axis=2)
-
-    received = res.received[mask].sum() + res.initial_on_hand[mask].sum()
-    sold = sold_d[mask].sum()
-    exp_ = res.expired[mask].sum()
-    dmg = res.damaged[mask].sum()
-    demand = demand_d[mask].sum()
-    waste_units = exp_ + dmg
-    revenue = float((sold_d[mask] * price[mask]).sum())
-    purchase = float((res.received[mask].sum(axis=1) * cost[mask]).sum())
-    waste_value = float(((res.expired[mask] + res.damaged[mask]).sum(axis=1) * cost[mask]).sum())
-    so_hours = int((res.on_hand_end[mask] == 0).sum())
-    total_hours = int(mask.sum() * res.sold.shape[1] * 24)
+def kpi_summary(res: SimResult, start: int = 0, end: int | None = None) -> dict:
+    """Overall / per-category / per-store KPIs for days [start, end) (default: full run)."""
     return {
-        "pairs": int(mask.sum()),
-        "units_available": int(received),
-        "units_sold": int(sold),
-        "units_expired": int(exp_),
-        "units_damaged": int(dmg),
-        "true_demand": int(demand),
-        "lost_sales_units": int(demand - sold),
-        "waste_pct": round(100 * waste_units / max(received, 1), 2),
-        "fill_rate_pct": round(100 * sold / max(demand, 1), 2),
-        "stockout_hours": so_hours,
-        "stockout_hours_pct": round(100 * so_hours / max(total_hours, 1), 2),
-        "waste_value_inr": round(waste_value, 0),
-        "revenue_inr": round(revenue, 0),
-        "purchase_cost_inr": round(purchase, 0),
-        "gross_profit_inr": round(revenue - purchase, 0),
+        "policy": res.policy_name,
+        "overall": window_kpis(res, start, end),
+        "by_category": kpis_by(res, "category", start, end),
+        "by_store": kpis_by(res, "store_id", start, end),
     }
 
 
-def kpi_summary(res: SimResult) -> dict:
-    p = res.pairs
-    out = {"policy": res.policy_name, "overall": _kpis(np.ones(len(p), bool), res)}
-    out["by_category"] = {c: _kpis((p["category"] == c).to_numpy(), res)
-                          for c in p["category"].unique()}
-    out["by_store"] = {s: _kpis((p["store_id"] == s).to_numpy(), res)
-                       for s in p["store_id"].unique()}
-    return out
-
-
-def kpi_by_pair(res: SimResult) -> pd.DataFrame:
+def kpi_by_pair(res: SimResult, start: int = 0, end: int | None = None) -> pd.DataFrame:
     rows = []
     for i, r in res.pairs.iterrows():
         m = np.zeros(len(res.pairs), bool)
         m[i] = True
         rows.append({"store_id": r["store_id"], "sku_id": r["sku_id"], "name": r["name"],
-                     "category": r["category"], **_kpis(m, res)})
+                     "category": r["category"], **window_kpis(res, start, end, m)})
     return pd.DataFrame(rows)
 
 

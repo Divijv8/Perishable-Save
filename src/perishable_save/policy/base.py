@@ -25,6 +25,17 @@ class OrderState:
     inventory: np.ndarray        # (P, R) on hand by days-to-expiry bucket (after tonight's expiry)
     pipeline: np.ndarray         # (P, H) units already ordered, arriving on day+1, day+2, ...
     lead_time: np.ndarray        # (P,) days
+    receipt_hour: int = 6        # deliveries land at this hour
+
+    @property
+    def protection_days(self) -> np.ndarray:
+        """Days of demand tonight's inventory position must cover.
+
+        The order placed tonight lands at `receipt_hour` on day+L; the *next*
+        order lands at `receipt_hour` on day+L+1. So we must cover from now
+        until then: L days plus the early-morning hours before the delivery.
+        """
+        return self.lead_time + self.receipt_hour / 24
 
     @property
     def on_hand(self) -> np.ndarray:

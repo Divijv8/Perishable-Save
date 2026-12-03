@@ -6,7 +6,7 @@
 > Perishable Save simulates a network of dark stores, learns real demand from sales that are cut short by stockouts,
 > and orders each SKU at the quantity that balances the cost of a stockout against the cost of waste.
 
-**Status:** ✅ Phase 0–2 done (synthetic world + inventory simulator) → next: Phase 3 baselines
+**Status:** ✅ Phase 0–3 done (synthetic world, inventory simulator, baselines + evaluation harness) → next: Phase 4 demand recovery + quantile forecasting
 
 ---
 
@@ -18,11 +18,12 @@ python -m venv .venv
 pip install -e ".[dev]"
 
 python -m perishable_save all     # generate world -> simulate P0 -> figures  (~15 s)
-pytest                            # 21 tests: conservation, censoring, determinism, ...
+python -m perishable_save eval --policies p0 p1   # test-window scores + trade-off curve (~35 s)
+pytest                            # 32 tests: conservation, censoring, metrics, harness, ...
 ```
 
-Individual steps: `python -m perishable_save generate | simulate --policy p0 | plots`
-(or `make data | sim | plots`).
+Individual steps: `python -m perishable_save generate | simulate --policy p0 | plots | eval`
+(or `make data | sim | plots | eval POLICY=p1`).
 
 ### Where we are: the gut-feel baseline (P0)
 
@@ -37,6 +38,28 @@ So the gut-feel store wastes food **and** still runs out. Later phases aim to fi
 
 ![P0 scorecard](reports/figures/p2_03_category_scorecard.png)
 ![Inventory timeline](reports/figures/p2_01_inventory_timeline.png)
+
+### Phase 3: the textbook baseline (P1) vs gut feel
+
+Held-out test window **1 Nov – 31 Dec 2025**. P1's service level is tuned so its fill rate matches P0's (97.5%):
+
+| Run | Waste | Fill rate | Stock-out hours | Write-offs (2 months) | Gross profit |
+|---|---|---|---|---|---|
+| P0 gut feel (+60% buffer) | 9.05% | 97.57% | 4.05% | ₹5.31 L | ₹17.3 L |
+| P1 at default 95% service level | 5.09% | 98.30% | 3.66% | ₹2.65 L | ₹20.3 L |
+| **P1 at matched fill (SL 89%)** | **3.67%** | **97.53%** | 4.55% | **₹1.85 L** | **₹21.0 L** |
+
+**At the same availability, sizing the buffer to each item's volatility instead of a flat +60% cuts waste by 59%.**
+
+![Trade-off curve](reports/figures/p3_01_tradeoff_curve.png)
+![Category comparison](reports/figures/p3_02_category_comparison.png)
+
+**Where P1 still breaks.** It plans from *sales*, and sales are censored by stock-outs:
+- **The zero-sales trap.** If an item sells out a few days running, its moving average falls to zero and P1 stops ordering it. Off-season mango sits on an empty shelf **76% of hours** under P1, versus 15% under gut feel.
+- **More short stock-outs.** P1 runs leaner, so at the same fill rate it has *more* hours with an empty shelf (4.55% vs 4.05%), though each one loses less demand.
+- **Blind to the calendar.** It ignores weekday patterns, festivals and stock that's about to expire.
+
+Phase 4 (recovering demand on sell-out days) and Phase 5 (newsvendor ordering that knows about shelf life) target exactly these. **The bar from here on is beating P1's curve, not P0's.**
 
 ---
 
@@ -107,6 +130,8 @@ A high-margin item that drives customers away when missing gets a high ratio (ar
 
 **Headline target:**
 > Cut perishable waste by **≥ 25%** while keeping availability (fill rate) **at the same level or higher**, compared with the baseline ordering policy.
+
+> **Update after Phase 3:** the textbook P1 baseline already gets 59% less waste than gut feel at the same fill rate. So the headline for the smart policies (P3–P5) is measured against **P1**, the strong baseline. The P0 comparison is still reported as the "vs today" number.
 
 **The key chart:** a curve with **availability % on the x-axis and waste % on the y-axis**. Each policy is a line traced by sweeping its service-level setting. The smart policy's curve should sit strictly below the baseline's (it is never worse at any availability level).
 
@@ -276,11 +301,11 @@ Each phase ends with a **concrete artifact** you can show. Times assume about 10
 - **Done when:** the P0 run produces realistic waste (8–15% for fresh items) and visible stockouts. **Result: 8.8% waste, 4.1% stock-out hours**
 - 📣 **Post #2:** "A gut-feel ordering policy wastes X% of bread AND stocks out Y hours a week. Both at once. Here's why."
 
-### Phase 3: Baselines + Evaluation Harness (Week 3)
-- [ ] P1 (MA + safety stock)
-- [ ] `eval` module: rolling backtest, metrics, curve sweep across service levels
-- [ ] First curve: P0 vs P1
-- **Done when:** one command `make eval POLICY=p1` outputs the metrics table and plot
+### Phase 3: Baselines + Evaluation Harness (Week 3) ✅
+- [x] P1 (MA + safety stock): an order-up-to policy whose protection period runs to the *next* delivery
+- [x] `eval` module: a shared held-out test window, KPIs over any window, sweeps of each policy's knob, and **matched-fill runs** (bracketed search on the knob until fill rates match within 0.05 pp)
+- [x] First curve: P0 vs P1, plus waste by category at matched availability
+- **Done when:** one command `make eval POLICY=p1` outputs the metrics table and plot. **Result: P1 has 59% less waste than P0 at the same fill rate**
 
 ### Phase 4: Demand Recovery + Quantile Forecasting (Weeks 4–5)
 - [ ] Feature engineering: lags, rolling statistics, calendar, weather, price and store profile
