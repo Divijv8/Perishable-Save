@@ -3,7 +3,7 @@ PY ?= python
 
 POLICY ?= p1
 
-.PHONY: install data sim plots eval all test lint
+.PHONY: install data sim plots train eval eval-all all test lint
 
 install:
 	$(PY) -m pip install -e ".[dev]"
@@ -17,8 +17,14 @@ sim:             ## Phase 2: run the gut-feel (P0) policy -> censored sales, was
 plots:           ## Sanity + inventory figures -> reports/figures
 	$(PY) -m perishable_save plots
 
-eval:            ## Phase 3: P0 vs $(POLICY) on the test window + trade-off curve
+train:           ## Phase 4: demand recovery, quantile forecasters, calibration + stress test
+	$(PY) -m perishable_save train
+
+eval:            ## Phase 3+: P0 vs $(POLICY) on the test window + trade-off curve
 	$(PY) -m perishable_save eval --policies p0 $(POLICY)
+
+eval-all:        ## Every policy P0-P5 with sweeps + the Phase 5 ablation (~4 min)
+	$(PY) -m perishable_save eval --policies p0 p1 p2 p3 p3cr p4 p5
 
 all:             ## Everything end-to-end
 	$(PY) -m perishable_save all

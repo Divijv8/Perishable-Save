@@ -23,7 +23,7 @@ import pandas as pd
 
 from perishable_save.data_gen import World
 from perishable_save.policy.base import OrderState, Policy
-from perishable_save.sim.inventory import age_one_day, round_orders, sell
+from perishable_save.sim.inventory import age_one_day, pick, round_orders, sell
 
 SIM_STREAM = 10
 
@@ -45,6 +45,24 @@ class SimResult:
     ordered: np.ndarray           # (P, D) actual order after case pack / MOQ
     expired: np.ndarray           # (P, D)
     damaged: np.ndarray           # (P, D)
+    # Markdowns (P5). Zero for every other policy.
+    induced_sold: np.ndarray | None = None    # (P, D, 24) extra units sold *because* of a discount
+    markdown_units: np.ndarray | None = None  # (P, D) units sold at a discount (base + induced)
+    markdown_value: np.ndarray | None = None  # (P, D) INR given away as discount
+
+    def __post_init__(self):
+        P, D = self.received.shape
+        if self.induced_sold is None:
+            self.induced_sold = np.zeros((P, D, 24), dtype=np.int32)
+        if self.markdown_units is None:
+            self.markdown_units = np.zeros((P, D), dtype=np.int64)
+        if self.markdown_value is None:
+            self.markdown_value = np.zeros((P, D))
+
+    @property
+    def base_sold(self) -> np.ndarray:
+        """(P, D, 24) sales to demand that existed without a discount."""
+        return self.sold - self.induced_sold
 
     @property
     def true_demand(self) -> np.ndarray:
@@ -87,6 +105,10 @@ def simulate(world: World, policy: Policy, seed_offset: int = 0) -> SimResult:
     heavy_rain = world.calendar.is_heavy_rain
     delay_p = cfg.weather.delivery_delay_prob_heavy
     rows = np.arange(P)
+    mu = world.mu.reshape(P, D, 24)
+    price = world.price.reshape(P, D)
+    elasticity = np.array([cfg.categories[c].elasticity for c in pairs["category"]])
+    visibility = cfg.markdown.visibility if cfg.markdown is not None else 0.0
 
     def batch_bucket() -> np.ndarray:
         frac = rng.uniform(fresh_lo, fresh_hi)
@@ -119,10 +141,21 @@ def simulate(world: World, policy: Policy, seed_offset: int = 0) -> SimResult:
     damaged = np.zeros((P, D), dtype=np.int64)
     sales_hist = np.zeros((P, D), dtype=np.int64)
     stockout_hist = np.zeros((P, D), dtype=np.int64)
+    induced = np.zeros((P, D, 24), dtype=np.int32)
+    base_sold = np.zeros((P, D, 24), dtype=np.int32)
+    md_units = np.zeros((P, D), dtype=np.int64)
+    md_value = np.zeros((P, D))
 
     receipt_hour = cfg.sim.receipt_hour
 
     for d in range(D):
+        md = policy.markdown(d)
+        if md is not None:
+            # (R,) for every pair or (P, R) per pair; bucket i = i+1 days left.
+            md = np.atleast_2d(np.asarray(md, dtype=float))
+            md = np.pad(md, ((0, 0), (0, max(R - md.shape[1], 0))))[:, :R]
+            md = np.broadcast_to(md, (P, R))
+            md_on = md > 0
         for h in range(24):
             if h == receipt_hour:
                 incoming = arrivals[:, d].copy()
@@ -148,10 +181,35 @@ def simulate(world: World, policy: Policy, seed_offset: int = 0) -> SimResult:
                 received[:, d] = accepted
                 rem_rec[:, d] = np.where(accepted > 0, rem, 0)
 
-            sold[:, d, h] = sell(inv, true[:, d, h].astype(np.int64), fefo, rng)
+            demand_h = true[:, d, h].astype(np.int64)
+            if md is None or not md_on.any():  # no RNG drawn: history stays identical
+                sold[:, d, h] = sell(inv, demand_h, fefo, rng)
+                base_sold[:, d, h] = sold[:, d, h]
+            else:
+                take = sell(inv, demand_h, fefo, rng, return_take=True)
+                # A visible discount pulls in extra buyers. Lift follows the same
+                # constant-elasticity curve as promos, damped by how many shoppers
+                # actually see the "expiring soon" badge. Only marked-down stock
+                # can serve them (oldest first: that is what is on offer).
+                stocked = (inv > 0) & md_on
+                disc = np.where(stocked, md, 0.0).max(axis=1)
+                lift = (1 - disc) ** (-elasticity) - 1
+                extra = rng.poisson(mu[:, d, h] * visibility * lift)
+                md_inv = np.where(md_on, inv, 0)
+                t3 = pick(md_inv, extra, oldest_first=True)
+                inv -= t3
+                take = take + t3
+                n_extra = t3.sum(axis=1)
+                induced[:, d, h] = n_extra
+                sold[:, d, h] = take.sum(axis=1)
+                base_sold[:, d, h] = sold[:, d, h] - n_extra
+                md_units[:, d] += (take * md_on).sum(axis=1)
+                md_value[:, d] += (take * md).sum(axis=1) * price[:, d]
             on_hand_end[:, d, h] = inv.sum(axis=1)
 
-        sales_hist[:, d] = sold[:, d].sum(axis=1)
+        # Managers (and policies) forecast *base* demand: units pulled in by a
+        # discount are tagged in the POS and kept out of the history.
+        sales_hist[:, d] = base_sold[:, d].sum(axis=1)
         stockout_hist[:, d] = (on_hand_end[:, d] == 0).sum(axis=1)
 
         dmg = rng.binomial(inv, damage_rate[:, None])
@@ -169,6 +227,8 @@ def simulate(world: World, policy: Policy, seed_offset: int = 0) -> SimResult:
             pipeline=arrivals[:, d + 1 : d + 2 + max_lead].copy(),
             lead_time=lead,
             receipt_hour=receipt_hour,
+            sold_hourly=base_sold[:, : d + 1],
+            on_hand_hourly=on_hand_end[:, : d + 1],
         )
         raw = np.asarray(policy.order(state), dtype=float)
         q = round_orders(raw, case, moq)
@@ -192,4 +252,7 @@ def simulate(world: World, policy: Policy, seed_offset: int = 0) -> SimResult:
         ordered=ordered,
         expired=expired,
         damaged=damaged,
+        induced_sold=induced,
+        markdown_units=md_units,
+        markdown_value=md_value,
     )

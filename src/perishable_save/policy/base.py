@@ -26,6 +26,10 @@ class OrderState:
     pipeline: np.ndarray         # (P, H) units already ordered, arriving on day+1, day+2, ...
     lead_time: np.ndarray        # (P,) days
     receipt_hour: int = 6        # deliveries land at this hour
+    # Hourly POS + shelf history (read-only views), needed to spot *when* a
+    # stock-out started and recover the demand it hid.
+    sold_hourly: np.ndarray | None = None      # (P, day+1, 24)
+    on_hand_hourly: np.ndarray | None = None   # (P, day+1, 24) stock at end of each hour
 
     @property
     def protection_days(self) -> np.ndarray:
@@ -52,3 +56,11 @@ class Policy(ABC):
     @abstractmethod
     def order(self, state: OrderState) -> np.ndarray:
         """Desired order quantity per pair (float, before case/MOQ rounding)."""
+
+    def markdown(self, day: int) -> np.ndarray | None:
+        """Discount per freshness bucket to show in the app on `day`, or None.
+
+        Shape (R,) for every pair or (P, R) per pair; bucket 0 = last sellable
+        day. Only P5 uses this.
+        """
+        return None

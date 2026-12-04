@@ -6,7 +6,9 @@
 > Perishable Save simulates a network of dark stores, learns real demand from sales that are cut short by stockouts,
 > and orders each SKU at the quantity that balances the cost of a stockout against the cost of waste.
 
-**Status:** ✅ Phase 0–3 done (synthetic world, inventory simulator, baselines + evaluation harness) → next: Phase 4 demand recovery + quantile forecasting
+**Status:** ✅ Phase 0–5 done (synthetic world, simulator, evaluation harness, demand recovery + LightGBM quantile forecasting, per-SKU critical ratios, shelf-life-aware ordering, markdowns) → next: Phase 6 Streamlit dashboard
+
+**Headline: 81% less waste than gut-feel ordering and 60% less than the textbook moving-average method, at the same availability** (P5, held-out Nov–Dec test window, synthetic data).
 
 ---
 
@@ -18,12 +20,13 @@ python -m venv .venv
 pip install -e ".[dev]"
 
 python -m perishable_save all     # generate world -> simulate P0 -> figures  (~15 s)
-python -m perishable_save eval --policies p0 p1   # test-window scores + trade-off curve (~35 s)
-pytest                            # 32 tests: conservation, censoring, metrics, harness, ...
+python -m perishable_save train   # demand recovery + LightGBM forecasters + stress test (~2.5 min)
+python -m perishable_save eval --policies p0 p1 p2 p3 p3cr p4 p5   # scores, curves, ablation (~4 min)
+pytest                            # 55 tests: conservation, censoring, recovery, rollout, markdowns, ...
 ```
 
-Individual steps: `python -m perishable_save generate | simulate --policy p0 | plots | eval`
-(or `make data | sim | plots | eval POLICY=p1`).
+Individual steps: `python -m perishable_save generate | simulate --policy p0 | plots | train | eval`
+(or `make data | sim | plots | train | eval POLICY=p3 | eval-all`).
 
 ### Where we are: the gut-feel baseline (P0)
 
@@ -39,27 +42,73 @@ So the gut-feel store wastes food **and** still runs out. Later phases aim to fi
 ![P0 scorecard](reports/figures/p2_03_category_scorecard.png)
 ![Inventory timeline](reports/figures/p2_01_inventory_timeline.png)
 
-### Phase 3: the textbook baseline (P1) vs gut feel
+### Results: P0 → P5 on the held-out test window
 
-Held-out test window **1 Nov – 31 Dec 2025**. P1's service level is tuned so its fill rate matches P0's (97.5%):
+**Protocol.** The test window is **1 Nov – 31 Dec 2025**. Every challenger **goes live on 1 Nov**, inheriting the shelf and the history that gut feel (P0) produced, just like a real rollout. Trained models only ever see data from before 1 Oct. Each challenger's safety knob is tuned so its fill rate matches P0's (97.5%), so every comparison is at **equal availability**.
 
-| Run | Waste | Fill rate | Stock-out hours | Write-offs (2 months) | Gross profit |
+| Run (fill matched to P0) | Waste | Fill rate | Stock-out hours | Write-offs (2 months) | Gross profit |
 |---|---|---|---|---|---|
 | P0 gut feel (+60% buffer) | 9.05% | 97.57% | 4.05% | ₹5.31 L | ₹17.3 L |
-| P1 at default 95% service level | 5.09% | 98.30% | 3.66% | ₹2.65 L | ₹20.3 L |
-| **P1 at matched fill (SL 89%)** | **3.67%** | **97.53%** | 4.55% | **₹1.85 L** | **₹21.0 L** |
+| P1 moving avg + safety stock | 4.20% | 97.57% | 3.89% | ₹2.20 L | ₹21.5 L |
+| P2 LightGBM newsvendor, raw sales | 2.87% | 97.53% | 2.92% | ₹1.51 L | ₹22.3 L |
+| P3 LightGBM newsvendor, recovered demand | 2.81% | 97.53% | 2.94% | ₹1.50 L | ₹22.3 L |
+| P3 + per-SKU critical ratio | 2.71% | 97.58% | 2.56% | ₹1.47 L | ₹22.4 L |
+| P4 + shelf-life aware | 2.22% | 97.59% | 3.81% | ₹1.20 L | ₹22.7 L |
+| **P5 + markdowns** | **1.68%** | **97.60%** | **3.91%** | **₹0.98 L** | **₹22.4 L** |
 
-**At the same availability, sizing the buffer to each item's volatility instead of a flat +60% cuts waste by 59%.**
+- **P5 vs gut feel: 81% less waste**, ₹4.3 L fewer write-offs and +₹5.1 L gross profit in two months, at the same availability.
+- **P5 vs the textbook baseline P1: 60% less waste** (P3 alone: 33%). That is well past the ≥25% target against the *strong* baseline.
+- **Most profitable: P4** (+₹5.4 L vs gut feel). Markdowns buy the last chunk of waste reduction with discount money; see the Phase 5 notes.
 
 ![Trade-off curve](reports/figures/p3_01_tradeoff_curve.png)
 ![Category comparison](reports/figures/p3_02_category_comparison.png)
 
-**Where P1 still breaks.** It plans from *sales*, and sales are censored by stock-outs:
-- **The zero-sales trap.** If an item sells out a few days running, its moving average falls to zero and P1 stops ordering it. Off-season mango sits on an empty shelf **76% of hours** under P1, versus 15% under gut feel.
-- **More short stock-outs.** P1 runs leaner, so at the same fill rate it has *more* hours with an empty shelf (4.55% vs 4.05%), though each one loses less demand.
-- **Blind to the calendar.** It ignores weekday patterns, festivals and stock that's about to expire.
+### Phase 5: where the gain comes from (ablation)
 
-Phase 4 (recovering demand on sell-out days) and Phase 5 (newsvendor ordering that knows about shelf life) target exactly these. **The bar from here on is beating P1's curve, not P0's.**
+Each step adds one idea on top of the previous one, and each is re-tuned to the same fill rate as gut feel (97.6%):
+
+| Step | Waste | vs step above | Stock-out hours | Discounts given | Gross profit |
+|---|---|---|---|---|---|
+| P3: newsvendor, one service level for all SKUs | 2.81% | | 2.94% | ₹0 | ₹22.34 L |
+| + per-SKU critical ratio Cu / (Cu + Co) | 2.71% | −4% | 2.56% | ₹0 | ₹22.37 L |
+| + shelf-life aware ordering (P4) | 2.22% | **−18%** | 3.81% | ₹0 | **₹22.66 L** |
+| + markdowns on at-risk batches (P5) | **1.68%** | **−24%** | 3.91% | ₹0.68 L | ₹22.36 L |
+
+![Ablation](reports/figures/p5_01_ablation.png)
+
+**What each idea does**
+- **Per-SKU critical ratio.** A missing item costs its margin plus a goodwill penalty (the customer may switch apps); a leftover costs its purchase price times the chance it expires before selling. Thin-margin 2-day milk gets a lean target and 30-day onions a generous one. On its own this barely moves waste, but it spends the safety stock better: **13% fewer empty-shelf hours** at the same waste.
+- **Shelf-life aware (P4).** The policy projects the shelf forward, oldest batch first. Stock that will die unsold no longer counts as cover, and the order is capped at what can sell before it expires. The biggest win is in **case-pack rounding**: coriander comes 20 to a case with a 2-day life, so "always round up" bins a lot of it. P4 picks the case count, down or up, with the lower expected cost.
+- **Markdowns (P5).** Each night the policy flags batches projected to expire unsold. The next day they show **20% off at 2 days left and 40% off on the last day**, and extra buyers arrive in line with each category's price elasticity. Of 6,422 discounted units, 1,641 were sales that wouldn't otherwise have happened. Stock fresh from the supplier is never discounted.
+
+**Honest notes**
+- **P4/P5 run out more often, in hours, at the same fill rate** (3.8–3.9% vs 2.9% for P3). Rounding cases down means slow, short-life SKUs (coriander, mint, off-season mango) sometimes go empty in quiet hours. Few units are lost, so fill stays matched, but a customer may still see "out of stock". A floor on empty hours per SKU is an easy follow-up if that matters more than waste.
+- **Markdowns are a waste lever, not a profit lever, at these margins.** They gave away ₹0.68 L in two months, mostly to shoppers who would have bought anyway. That leaves P5 ₹0.3 L below P4 in gross profit. Stores that value waste reduction for its own sake (ESG targets, food-safety risk) will want P5; a store that only cares about profit stops at P4.
+- **The markdown model is simple.** Uplift = base rate × 50% visibility × ((1 − discount)^−elasticity − 1). Shoppers switching from fresh full-price stock to the discounted batch only happens through FEFO picking, so cannibalisation is probably understated.
+- **Damage is a floor no ordering policy removes.** Under P5, about 1,100 units are damaged against 2,300 expired, so a third of the remaining waste is handling, not ordering.
+
+### Phase 4 insight: your sales data is lying to you
+
+When an item sells out, the POS records *sales*, not *demand*. On the 9,119 store × SKU days that ran out under gut feel, raw sales under-state demand by **14.4%**. Using the hours the item was still in stock, **R1 (hourly-profile recovery)** rebuilds those days to within **1.2%** of the truth.
+
+![Recovery accuracy](reports/figures/p4_01_recovery_accuracy.png)
+![Recovered demand](reports/figures/p4_02_recovered_demand.png)
+
+**Does it matter? It depends on how often you ran out.** Our gut-feel history only hides 2.8% of demand, so P2 and P3 end up close. The stress test trains the same model on leaner, more censored histories and checks the P90 forecast against true demand:
+
+| Demand hidden in training history | 2.8% | 4.5% | 6.5% | 10.4% | 15.2% |
+|---|---|---|---|---|---|
+| P90 coverage, trained on raw sales | 86.3% | 84.2% | 81.9% | 77.9% | **73.1%** |
+| P90 coverage, trained on recovered demand | 87.9% | 87.3% | 87.6% | 87.4% | **87.5%** |
+
+![Censoring stress test](reports/figures/p4_03_censoring_stress.png)
+
+A model trained on raw sales quietly loses its safety margin as stock-outs increase. It thinks it's ordering for a 90% service level when it's really ordering for about 73%. That makes it order even less, which causes more stock-outs, and the cycle feeds itself. Recovered demand breaks that loop. In the live test, P3 also serves 0.5–1.1 pp more demand than P2 at equal waste when both run lean.
+
+**Honest notes**
+- **R2, the daily censored Negative Binomial, over-corrects** (+8.4% bias). With daily data alone it can't tell an 11 pm sell-out (almost nothing lost) from a 9 am one. The hourly signal is what makes recovery work.
+- **Both models are slightly under-confident at the top quantiles** on Nov–Dec (P90 covers about 87–88%). Christmas and New Year's Eve never appear in the Jan–Sep training data.
+- **The zero-sales trap P1 fell into is gone for P2 too.** The global model's seasonal features keep off-season items alive even without recovery.
 
 ---
 
@@ -131,7 +180,7 @@ A high-margin item that drives customers away when missing gets a high ratio (ar
 **Headline target:**
 > Cut perishable waste by **≥ 25%** while keeping availability (fill rate) **at the same level or higher**, compared with the baseline ordering policy.
 
-> **Update after Phase 3:** the textbook P1 baseline already gets 59% less waste than gut feel at the same fill rate. So the headline for the smart policies (P3–P5) is measured against **P1**, the strong baseline. The P0 comparison is still reported as the "vs today" number.
+> **Update after Phase 3:** the textbook P1 baseline already gets 54% less waste than gut feel at the same fill rate. So the headline for the smart policies (P3–P5) is measured against **P1**, the strong baseline. The P0 comparison is still reported as the "vs today" number. **Status after Phase 4: P3 is 33% below P1, so the target is met. After Phase 5: P5 is 60% below P1 and 81% below gut feel.**
 
 **The key chart:** a curve with **availability % on the x-axis and waste % on the y-axis**. Each policy is a line traced by sweeping its service-level setting. The smart policy's curve should sit strictly below the baseline's (it is never worse at any availability level).
 
@@ -235,20 +284,21 @@ Record the `stockout_hour` when on-hand stock hits zero.
 |---|---|---|---|
 | P0 | **Gut feel** | Today's sales + 60% buffer, ×1.5 after a stock-out, minus stock on hand and on order | Mimics today's manual ordering; produces the "historical" data |
 | P1 | **Moving average + safety stock** | 7-day MA + z·σ, rounded up to case pack | Standard textbook baseline |
-| P2 | **Newsvendor (naive)** | Quantile forecast trained on **raw sales**, ordered at the critical ratio | Shows that ignoring censoring hurts |
-| P3 | **Newsvendor (demand recovered)** | Same, but trained on demand **corrected for stockouts** | The core contribution |
-| P4 | **P3 + shelf life aware** | Accounts for stock already on hand by expiry date, and checks that projected sales before expiry cover the order | Cuts expiry waste further |
-| P5 | **P4 + dynamic markdown** | Discount items as they near expiry, with elasticity bringing in extra demand | The lever only dark stores have |
+| P2 | **Newsvendor (naive)** | LightGBM quantile forecast of protection-period demand trained on **raw sales**; order up to its τ-quantile (one global τ) | Shows that ignoring censoring hurts |
+| P3 | **Newsvendor (demand recovered)** | Same model and features, but trained on (and fed) demand **recovered by R1** | The core contribution |
+| P3cr | **P3 + per-SKU critical ratio** | τ = Cu / (Cu + Co) per store × SKU. Cu = margin + goodwill penalty × MRP; Co = cost × P(leftover expires) | Ablation step: right target per item |
+| P4 | **P3cr + shelf life aware** | Projects the shelf forward (FEFO, median demand): stock that will die unsold isn't counted as cover, orders are capped at what can sell before expiry, and each order picks *round the case down or up* by expected cost | Cuts expiry waste further |
+| P5 | **P4 + dynamic markdown** | Each night flags batches projected to expire unsold; next day they show 20% off (2 days left) / 40% off (last day). Extra demand = base × visibility × ((1−d)^−elasticity − 1). Fresh-from-supplier stock is never discounted | The lever only dark stores have |
 
 All policies respect **MOQ, case pack, lead time and cold storage capacity**.
 
 ### Demand recovery approaches (try in order, keep what works)
 
-1. **Interpolation from the hourly profile:** if the item sold out at hour *h*, estimate the rest of the day from that SKU × store's typical share of daily demand after hour *h*.
-2. **Tobit / censored regression:** treat stockout days as right-censored observations.
-3. **Censored quantile loss in LightGBM:** a custom loss that only penalises under-prediction on censored rows.
+1. **Interpolation from the hourly profile (R1) ✅ chosen:** if the item sold out at hour *h*, estimate the rest of the day from that SKU × store's typical share of daily demand after hour *h*. Days with no usable signal (empty all day) fall back to recent recovered demand, then to the long-run mean. **Result: bias −1.2%, 91.5% of the hidden demand recovered.**
+2. **Tobit / censored regression (R2) ✅ built, rejected:** a censored Negative Binomial on daily totals, E[D | D ≥ sales]. **Result: bias +8.4%.** It over-corrects because daily data can't tell an early sell-out from a late one.
+3. **Censored quantile loss in LightGBM:** deferred to the stretch goals. R1 already removes almost all of the bias, so the extra complexity isn't justified yet.
 
-Because the true demand is known, each approach is scored on **how close it gets to the real number**.
+Because the true demand is known, each approach is scored on **how close it gets to the real number** (`python -m perishable_save train`).
 
 ---
 
@@ -305,21 +355,22 @@ Each phase ends with a **concrete artifact** you can show. Times assume about 10
 - [x] P1 (MA + safety stock): an order-up-to policy whose protection period runs to the *next* delivery
 - [x] `eval` module: a shared held-out test window, KPIs over any window, sweeps of each policy's knob, and **matched-fill runs** (bracketed search on the knob until fill rates match within 0.05 pp)
 - [x] First curve: P0 vs P1, plus waste by category at matched availability
-- **Done when:** one command `make eval POLICY=p1` outputs the metrics table and plot. **Result: P1 has 59% less waste than P0 at the same fill rate**
+- **Done when:** one command `make eval POLICY=p1` outputs the metrics table and plot. **Result: P1 has 54% less waste than P0 at the same fill rate.** (This was 59% before the go-live protocol below; P1 now takes over from P0 on 1 Nov instead of running all year.)
 
-### Phase 4: Demand Recovery + Quantile Forecasting (Weeks 4–5)
-- [ ] Feature engineering: lags, rolling statistics, calendar, weather, price and store profile
-- [ ] Global LightGBM quantile model (P10/P25/P50/P75/P90) across all SKUs and stores
-- [ ] Implement the 3 recovery approaches (§6) and score them against true demand
-- [ ] P2 vs P3 comparison, which is the "censoring matters" result
-- **Done when:** P3 beats P2 on fill rate at equal waste
+### Phase 4: Demand Recovery + Quantile Forecasting (Weeks 4–5) ✅
+- [x] Feature engineering: lags, rolling statistics, same-weekday mean, calendar (festivals, salary week, match days), planned promos, observed weather (never future weather), store and SKU identity. All features are scaled by each item's recent level, so one model fits a 120/day milk and a 3/day kiwi
+- [x] **Target = demand until the delivery after next** (protection period). Its τ-quantile *is* the order-up-to level
+- [x] Global LightGBM quantile model with 9 quantiles (P50–P99) across all 160 store × SKUs, non-crossing, with interpolation for any τ
+- [x] Recovery approaches scored against true demand: R1 chosen, R2 rejected, R3 deferred (§6)
+- [x] P2 vs P3 newsvendor policies, **deployed on 1 Nov from P0's history** (`SwitchPolicy`), plus a **censoring stress test**
+- **Done when:** P3 beats P2 on fill rate at equal waste. **Result: partly.** P3 gains +0.5 to +1.1 pp fill at equal waste when running lean, and is about even (±0.15 pp) near the 97.5% operating point, because the gut-feel history only hides 2.8% of demand. The stress test shows the gap widening fast with heavier censoring (P90 coverage 73% vs 87.5% at 15% hidden). **Both beat P1 by 32–33% at equal fill**
 - 📣 **Post #3 (the insight post):** "Your sales data is lying to you. When an item sells out, demand ≠ sales."
 
-### Phase 5: Smart Policies (Week 6)
-- [ ] Per-SKU Cu / Co → critical ratio
-- [ ] P4: shelf-life-aware ordering (projected stock on hand by expiry date)
-- [ ] P5: markdown engine (e.g. 20% off at 1 day left, 40% off on the expiry day, with elasticity)
-- [ ] Full curve P0–P5 and the ablation table
+### Phase 5: Smart Policies (Week 6) ✅
+- [x] Per-SKU Cu / Co → critical ratio (`policy/costs.py`). The swept knob is now the goodwill penalty (× MRP), which moves every SKU's τ at once
+- [x] P4: shelf-life-aware ordering (`policy/shelf.py`, `policy/p45_smart.py`): FEFO projection of stock on hand and on order by expiry date, a sell-by cap, and expected-cost case rounding
+- [x] P5: markdown engine (20% off at 2 days left, 40% off on the last day, only on batches projected to expire), with elasticity-driven extra demand in the simulator. Fill rate counts only demand that existed without the discount
+- [x] Full curve P0–P5 and the ablation table (`data/sim/eval/ablation.csv`, `reports/figures/p5_01_ablation.png`)
 - **Done when:** the headline number is hit (≥ 25% waste reduction at the same fill rate), or the README says honestly what was achieved
 
 ### Phase 6: Dashboard (Week 7)
@@ -346,7 +397,7 @@ Perishable Save/
 ├── Makefile                     # make data | sim | train | eval | app
 ├── configs/
 │   ├── sim.yaml                 # stores, SKUs, seed, noise levels
-│   └── policies.yaml            # service levels, markdown rules
+│   └── (policies + markdown rules live in sim.yaml)
 ├── data/
 │   ├── raw/                     # generated CSV/Parquet (gitignored)
 │   └── processed/               # features, recovered demand

@@ -30,8 +30,10 @@ def sell(
     demand: np.ndarray,
     fefo_compliance: np.ndarray,
     rng: np.random.Generator,
-) -> np.ndarray:
-    """Serve one hour of demand in place. Returns units sold per row.
+    return_take: bool = False,
+):
+    """Serve one hour of demand in place. Returns units sold per row
+    (or the (P, R) units taken from each freshness bucket if ``return_take``).
 
     Each unit of demand is picked correctly (oldest batch) with probability
     ``fefo_compliance``; otherwise the picker takes the freshest batch.
@@ -42,6 +44,8 @@ def sell(
     inv -= t1
     t2 = pick(inv, correct, oldest_first=True)
     inv -= t2
+    if return_take:
+        return t1 + t2
     return t1.sum(axis=1) + t2.sum(axis=1)
 
 

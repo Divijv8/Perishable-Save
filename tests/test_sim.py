@@ -23,11 +23,11 @@ def test_inventory_is_conserved(result):
 
 
 def test_sales_never_exceed_true_demand(result):
-    assert (result.sold <= result.true_demand).all()
+    assert (result.base_sold <= result.true_demand).all()
 
 
 def test_sales_censored_only_when_shelf_empty(result):
-    short = result.sold < result.true_demand
+    short = result.base_sold < result.true_demand
     assert (result.on_hand_end[short] == 0).all()
 
 

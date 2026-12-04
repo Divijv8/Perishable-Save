@@ -145,9 +145,38 @@ class P1Params(BaseModel):
     service_level: float = Field(default=0.95, gt=0, lt=1)
 
 
+class NewsvendorParams(BaseModel):
+    service_level: float = Field(default=0.95, gt=0, lt=1)
+
+
+class SmartParams(BaseModel):
+    """P3cr / P4 / P5: per-SKU critical ratio from unit economics."""
+    service_level: float = Field(default=0.95, gt=0, lt=1)   # used only if the CR is off
+    stockout_penalty: float = Field(default=1.0, ge=0)       # goodwill, x MRP per lost unit
+    salvage_frac: float = Field(default=0.0, ge=0, lt=1)     # share of would-be waste recovered
+
+
+class Markdown(BaseModel):
+    schedule: dict[int, float] = {1: 0.40, 2: 0.20}   # days left -> discount
+    visibility: float = Field(default=0.5, ge=0, le=1)  # share of shoppers who see the badge
+    demand_haircut: float = Field(default=0.8, gt=0)    # flag if it dies even at -20% demand
+
+    @field_validator("schedule")
+    @classmethod
+    def _discounts_valid(cls, v: dict[int, float]) -> dict[int, float]:
+        if any(k < 1 or not 0 <= d < 1 for k, d in v.items()):
+            raise ValueError("markdown schedule: days left >= 1, discount in [0, 1)")
+        return v
+
+
 class Policies(BaseModel):
     p0: P0Params = P0Params()
     p1: P1Params = P1Params()
+    p2: NewsvendorParams = NewsvendorParams()
+    p3: NewsvendorParams = NewsvendorParams()
+    p3cr: SmartParams = SmartParams()
+    p4: SmartParams = SmartParams()
+    p5: SmartParams = SmartParams(salvage_frac=0.3)
 
 
 class Sweep(BaseModel):
@@ -156,6 +185,7 @@ class Sweep(BaseModel):
 
 
 class EvalParams(BaseModel):
+    val_start: date = date(2025, 10, 1)
     test_start: date
     sweeps: dict[str, Sweep] = {}
 
@@ -179,6 +209,7 @@ class Config(BaseModel):
     noise: Noise
     sim: SimParams
     policies: Policies = Policies()
+    markdown: Markdown | None = Markdown()
     eval: EvalParams | None = None
 
     @model_validator(mode="after")

@@ -239,6 +239,32 @@ policies:
   p1:
     window_days: 7               # moving-average window over observed daily sales
     service_level: 0.95          # z-score for safety stock = NormalInv(service_level)
+  p2:
+    service_level: 0.95          # order up to this quantile of forecast demand (raw sales model)
+  p3:
+    service_level: 0.95          # same, model trained on recovered demand
+  # Phase 5. Target = per-SKU critical ratio Cu / (Cu + Co):
+  #   Cu = margin + stockout_penalty x MRP   (goodwill: the customer may switch apps)
+  #   Co = cost x (1 - salvage_frac) x P(leftover expires)
+  p3cr:                          # P3 + per-SKU critical ratio only (ablation step)
+    stockout_penalty: 1.0
+    salvage_frac: 0.0
+  p4:                            # + shelf-life-aware ordering
+    stockout_penalty: 1.0
+    salvage_frac: 0.0
+  p5:                            # + markdowns, which recover part of would-be waste
+    stockout_penalty: 1.0
+    salvage_frac: 0.3
+
+# ---------------------------------------------------------------------
+# Markdown engine (P5). Batches projected to expire unsold are shown at a
+# discount in the app. Demand lift uses each category's price elasticity:
+# extra = base rate x visibility x ((1 - discount)^-elasticity - 1).
+# ---------------------------------------------------------------------
+markdown:
+  schedule: {1: 0.40, 2: 0.20}   # days left -> discount (never on fresh-from-supplier stock)
+  visibility: 0.5                # share of shoppers who see the "expiring soon" badge
+  demand_haircut: 0.8            # flag a batch if it would die even at 80% of forecast demand
 
 # ---------------------------------------------------------------------
 # Evaluation. Every policy is scored on the SAME held-out window so that
@@ -246,9 +272,16 @@ policies:
 # Jan-Sep, validate on Oct, test on Nov-Dec.
 # ---------------------------------------------------------------------
 eval:
+  val_start: "2025-10-01"
   test_start: "2025-11-01"
   # Each policy's knob is swept to trace its waste vs fill-rate curve.
   sweeps:
     # (beyond ~+130% the cold room overflows and P0 starts rejecting deliveries)
     p0: {param: buffer,        values: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.3]}
     p1: {param: service_level, values: [0.50, 0.70, 0.80, 0.90, 0.95, 0.98, 0.99, 0.995, 0.999]}
+    p2: {param: service_level, values: [0.50, 0.60, 0.70, 0.80, 0.90, 0.95, 0.975, 0.99]}
+    p3: {param: service_level, values: [0.50, 0.60, 0.70, 0.80, 0.90, 0.95, 0.975, 0.99]}
+    # Smart policies: sweep the goodwill penalty (x MRP), which moves every SKU's tau.
+    p3cr: {param: stockout_penalty, values: [0.0, 0.25, 0.5, 1, 2, 4, 8, 16, 32]}
+    p4:   {param: stockout_penalty, values: [0.0, 0.25, 0.5, 1, 2, 4, 8, 16, 32]}
+    p5:   {param: stockout_penalty, values: [0.0, 0.25, 0.5, 1, 2, 4, 8, 16, 32]}

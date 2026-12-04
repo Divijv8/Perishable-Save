@@ -19,12 +19,20 @@ import pandas as pd
 
 from perishable_save.config import Config
 from perishable_save.data_gen import World
-from perishable_save.policy import make_policy
+from perishable_save.policy import SwitchPolicy, make_policy
 from perishable_save.sim import SimResult, simulate
 from perishable_save.sim.metrics import kpis_by, window_kpis
 
 CURVE_COLS = ["waste_pct", "fill_rate_pct", "stockout_hours_pct", "waste_value_inr",
-              "gross_profit_inr", "avg_units_on_hand", "lost_sales_units"]
+              "gross_profit_inr", "avg_units_on_hand", "lost_sales_units", "markdown_value_inr"]
+
+# Phase 5 ablation: each step switches on one more idea on top of the previous.
+ABLATION_STEPS = [
+    ("p3", "P3: newsvendor, one service level"),
+    ("p3cr", "+ per-SKU critical ratio"),
+    ("p4", "+ shelf-life aware (P4)"),
+    ("p5", "+ markdowns (P5)"),
+]
 
 
 def eval_window(cfg: Config, world: World) -> tuple[int, int]:
@@ -38,8 +46,13 @@ def eval_window(cfg: Config, world: World) -> tuple[int, int]:
     return start, D
 
 
-def run_policy(world: World, name: str, **params) -> SimResult:
-    return simulate(world, make_policy(name, world.cfg, **params))
+def run_policy(world: World, name: str, deploy_day: int | None = None, **params) -> SimResult:
+    """Simulate a policy. With `deploy_day`, P0 runs until then and `name` takes over
+    (how a store would roll out a new system; trained models never see their test days)."""
+    pol = make_policy(name, world.cfg, world=world, **params)
+    if deploy_day is not None and name != "p0":
+        pol = SwitchPolicy(make_policy("p0", world.cfg), pol, deploy_day)
+    return simulate(world, pol)
 
 
 def score(res: SimResult, window: tuple[int, int]) -> dict:
@@ -47,11 +60,12 @@ def score(res: SimResult, window: tuple[int, int]) -> dict:
 
 
 def sweep(world: World, name: str, param: str, values: list[float],
-          window: tuple[int, int], progress: bool = False) -> pd.DataFrame:
+          window: tuple[int, int], progress: bool = False,
+          deploy_day: int | None = None) -> pd.DataFrame:
     """Run `name` once per knob value; one row of test-window KPIs per run."""
     rows = []
     for v in values:
-        k = score(run_policy(world, name, **{param: v}), window)
+        k = score(run_policy(world, name, deploy_day, **{param: v}), window)
         rows.append({"policy": name, "param": param, "value": v,
                      **{c: k[c] for c in CURVE_COLS}})
         if progress:
@@ -70,8 +84,8 @@ def interp_at_fill(curve: pd.DataFrame, fill: float, column: str) -> float:
 
 
 def match_fill(world: World, name: str, param: str, curve: pd.DataFrame, target: float,
-               window: tuple[int, int], tol: float = 0.05,
-               max_runs: int = 6) -> tuple[float, SimResult] | None:
+               window: tuple[int, int], tol: float = 0.05, max_runs: int = 6,
+               deploy_day: int | None = None) -> tuple[float, SimResult] | None:
     """Find the knob value whose fill rate matches `target`.
 
     Bracketed search: start from the two swept settings that straddle the target,
@@ -93,7 +107,7 @@ def match_fill(world: World, name: str, param: str, curve: pd.DataFrame, target:
         span = hi[1] - lo[1]
         interp = lo[0] + (target - lo[1]) * (hi[0] - lo[0]) / span if span > 0 else lo[0]
         knob = 0.5 * interp + 0.5 * (0.5 * (lo[0] + hi[0]))
-        res = run_policy(world, name, **{param: knob})
+        res = run_policy(world, name, deploy_day, **{param: knob})
         fill = score(res, window)["fill_rate_pct"]
         gap = abs(fill - target)
         if best is None or gap < best[0]:
@@ -117,11 +131,49 @@ class EvalReport:
     curves: pd.DataFrame                      # all sweep points
     headline: dict = field(default_factory=dict)
     runs: dict[str, SimResult] = field(default_factory=dict)
+    ablation: pd.DataFrame = field(default_factory=pd.DataFrame)
+
+
+def ablation_table(headline: dict) -> pd.DataFrame:
+    """P3 -> +CR -> +shelf -> +markdowns, every step at the baseline's fill rate."""
+    ch = headline.get("challengers", {})
+    steps = [(p, label) for p, label in ABLATION_STEPS if p in ch]
+    if len(steps) < 2:
+        return pd.DataFrame()
+    rows, prev, first = [], None, None
+    for p, label in steps:
+        k = ch[p]["kpis"]
+        row = {
+            "policy": p,
+            "step": label,
+            "waste_pct": k["waste_pct"],
+            "fill_rate_pct": k["fill_rate_pct"],
+            "stockout_hours_pct": k["stockout_hours_pct"],
+            "waste_value_inr": k["waste_value_inr"],
+            "markdown_value_inr": k.get("markdown_value_inr", 0.0),
+            "gross_profit_inr": k["gross_profit_inr"],
+            "step_waste_change_pct": (None if prev is None else
+                                      round(100 * (k["waste_pct"] / prev["waste_pct"] - 1), 1)),
+            "step_profit_change_inr": (None if prev is None else
+                                       round(k["gross_profit_inr"] - prev["gross_profit_inr"])),
+            "waste_vs_p3_pct": (0.0 if first is None else
+                                round(100 * (k["waste_pct"] / first["waste_pct"] - 1), 1)),
+        }
+        rows.append(row)
+        prev = k
+        first = first or k
+    return pd.DataFrame(rows)
 
 
 def evaluate(cfg: Config, world: World, policies: list[str], baseline: str = "p0",
-             do_sweep: bool = True, progress: bool = True) -> EvalReport:
+             do_sweep: bool = True, progress: bool = True, deploy: bool = True) -> EvalReport:
+    """Score policies on the test window.
+
+    With `deploy=True` (default) every challenger goes live on the first test day,
+    inheriting the shelf and history that P0 produced, just like a real rollout.
+    """
     window = eval_window(cfg, world)
+    deploy_day = window[0] if deploy else None
     dates = world.calendar.dates
     w_dates = (str(dates[window[0]].date()), str(dates[window[1] - 1].date()))
     policies = [baseline] + [p for p in policies if p != baseline]
@@ -129,7 +181,7 @@ def evaluate(cfg: Config, world: World, policies: list[str], baseline: str = "p0
     runs: dict[str, SimResult] = {}
     labels: dict[str, str] = {}
     for p in policies:
-        runs[p] = run_policy(world, p)
+        runs[p] = run_policy(world, p, deploy_day)
         labels[p] = f"{p} (default)"
 
     curves = pd.DataFrame()
@@ -141,7 +193,7 @@ def evaluate(cfg: Config, world: World, policies: list[str], baseline: str = "p0
                 continue
             if progress:
                 print(f"  sweeping {p}.{sw.param} over {len(sw.values)} values")
-            parts.append(sweep(world, p, sw.param, sw.values, window, progress))
+            parts.append(sweep(world, p, sw.param, sw.values, window, progress, deploy_day))
         curves = pd.concat(parts, ignore_index=True) if parts else curves
 
     base_k = score(runs[baseline], window)
@@ -153,7 +205,8 @@ def evaluate(cfg: Config, world: World, policies: list[str], baseline: str = "p0
             continue
         cp = curves[curves["policy"] == p]
         param = cp["param"].iloc[0]
-        found = match_fill(world, p, param, cp, base_k["fill_rate_pct"], window)
+        found = match_fill(world, p, param, cp, base_k["fill_rate_pct"], window,
+                           deploy_day=deploy_day)
         if found is None:
             continue
         knob, res = found
@@ -174,6 +227,14 @@ def evaluate(cfg: Config, world: World, policies: list[str], baseline: str = "p0
                 k["gross_profit_inr"] - base_k["gross_profit_inr"], 0),
         }
 
+    # Challenger vs challenger: all matched to the same fill rate, so compare directly.
+    ch = headline["challengers"]
+    headline["pairwise"] = {
+        f"{a}_vs_{b}": round(100 * (1 - ch[a]["kpis"]["waste_pct"]
+                                     / max(ch[b]["kpis"]["waste_pct"], 1e-9)), 1)
+        for a in ch for b in ch if a > b
+    }
+
     table = pd.DataFrame([{"run": key, "description": labels[key], **score(r, window)}
                           for key, r in runs.items()])
     cat_rows = []
@@ -184,7 +245,7 @@ def evaluate(cfg: Config, world: World, policies: list[str], baseline: str = "p0
                              "stockout_hours_pct": k["stockout_hours_pct"]})
 
     return EvalReport(window, w_dates, baseline, table, pd.DataFrame(cat_rows), curves,
-                      headline, runs)
+                      headline, runs, ablation_table(headline))
 
 
 def write_report(rep: EvalReport, out_dir: Path) -> dict[str, Path]:
@@ -195,6 +256,9 @@ def write_report(rep: EvalReport, out_dir: Path) -> dict[str, Path]:
         "curves": out_dir / "curves.csv",
         "headline": out_dir / "headline.json",
     }
+    if not rep.ablation.empty:
+        paths["ablation"] = out_dir / "ablation.csv"
+        rep.ablation.to_csv(paths["ablation"], index=False)
     rep.table.to_csv(paths["metrics"], index=False)
     rep.by_category.to_csv(paths["by_category"], index=False)
     rep.curves.to_csv(paths["curves"], index=False)
@@ -210,4 +274,20 @@ def format_table(rep: EvalReport) -> str:
     t.columns = ["run", "waste %", "fill %", "stock-out hrs %", "write-offs Rs", "gross profit Rs"]
     for c in ("write-offs Rs", "gross profit Rs"):
         t[c] = t[c].map(lambda v: f"{v:,.0f}")
+    return t.to_string(index=False)
+
+
+def format_ablation(rep: EvalReport) -> str:
+    a = rep.ablation
+    if a.empty:
+        return ""
+    t = pd.DataFrame({
+        "step": a["step"],
+        "waste %": a["waste_pct"],
+        "vs prev": a["step_waste_change_pct"].map(lambda v: "" if pd.isna(v) else f"{v:+.0f}%"),
+        "fill %": a["fill_rate_pct"],
+        "stock-out hrs %": a["stockout_hours_pct"],
+        "markdowns Rs": a["markdown_value_inr"].map(lambda v: f"{v:,.0f}"),
+        "gross profit Rs": a["gross_profit_inr"].map(lambda v: f"{v:,.0f}"),
+    })
     return t.to_string(index=False)

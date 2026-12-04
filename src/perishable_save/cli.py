@@ -3,7 +3,8 @@
     python -m perishable_save generate              # Phase 1: world + true demand
     python -m perishable_save simulate --policy p0  # Phase 2: censored sales, waste log
     python -m perishable_save plots                 # figures -> reports/figures
-    python -m perishable_save eval --policies p0 p1 # Phase 3: test-window scores + curves
+    python -m perishable_save train                 # Phase 4: recovery + forecasters + reports
+    python -m perishable_save eval --policies p0 p1 p2 p3 p3cr p4 p5  # scores, curves, ablation
     python -m perishable_save all                   # everything
 """
 
@@ -83,8 +84,57 @@ def cmd_plots(args) -> None:
         print(f"  figure {p.relative_to(PROJECT_ROOT)}")
 
 
+def cmd_train(args) -> None:
+    import pandas as pd
+
+    from perishable_save.forecast import forecast_report, get_forecaster, p0_history
+    from perishable_save.forecast.train import censoring_stress, recovery_report
+    from perishable_save.reports.forecast_figures import make_forecast_figures
+
+    cfg, world = _world(args)
+    out = PROJECT_ROOT / "data" / "sim" / "forecast"
+    out.mkdir(parents=True, exist_ok=True)
+    for v in ("raw", "recovered"):
+        t = time.perf_counter()
+        tf = get_forecaster(world, v)
+        print(f"[train] {v:<9} {tf.n_rows:,} rows x {len(tf.model.quantiles)} quantiles "
+              f"({time.perf_counter() - t:.1f}s)")
+
+    rec = recovery_report(world)
+    print("\nDemand recovery on gut-feel sell-out days (vs hidden truth):")
+    print(rec.to_string(index=False))
+    rec.to_csv(out / "recovery.csv", index=False)
+
+    fr = forecast_report(world)
+    fr.to_csv(out / "forecast_calibration.csv", index=False)
+    test = fr[fr["window"] == "test"].pivot(index="quantile", columns="variant",
+                                            values=["coverage", "pinball_units"])
+    print("\nQuantile forecasts on the test window (coverage vs true demand):")
+    print(test.round(3).to_string())
+
+    imp = get_forecaster(world, "recovered").model.feature_importance()
+    pd.Series(imp, name="gain").to_csv(out / "feature_importance.csv")
+    print("\nTop features (P90 model, gain):", ", ".join(list(imp)[:8]))
+
+    stress = None
+    if not args.no_stress:
+        print("\nCensoring stress test (train on leaner, more censored histories):")
+        stress = censoring_stress(world, progress=True)
+        stress.to_csv(out / "censoring_stress.csv", index=False)
+        s90 = stress[stress["quantile"] == 0.9].pivot(
+            index="hidden_demand_pct", columns="variant", values="coverage")
+        print(s90.round(3).to_string())
+
+    h = p0_history(world)
+    tf = get_forecaster(world, "recovered")
+    recovered = tf.series(h.sold, h.on_hand_end)
+    for p in make_forecast_figures(rec, fr, stress, h, recovered,
+                                   PROJECT_ROOT / "reports" / "figures"):
+        print(f"  figure {p.relative_to(PROJECT_ROOT)}")
+
+
 def cmd_eval(args) -> None:
-    from perishable_save.eval import evaluate, format_table, write_report
+    from perishable_save.eval import evaluate, format_ablation, format_table, write_report
     from perishable_save.reports.eval_figures import make_eval_figures
 
     cfg, world = _world(args)
@@ -99,6 +149,10 @@ def cmd_eval(args) -> None:
               f"Rs {ch['waste_value_saved_inr']:,.0f} fewer write-offs, "
               f"stock-out hours {ch['stockout_hours_change_pp']:+} pp, "
               f"gross profit Rs {ch['gross_profit_change_inr']:+,.0f}")
+    if not rep.ablation.empty:
+        fill = rep.headline["baseline_kpis"]["fill_rate_pct"]
+        print(f"\n[ablation] each step at {rep.baseline}'s fill rate ({fill}%)\n")
+        print(format_ablation(rep))
     out = PROJECT_ROOT / "data" / "sim" / "eval"
     for name, p in write_report(rep, out).items():
         print(f"  wrote {name:<12} {p.relative_to(PROJECT_ROOT)}")
@@ -138,6 +192,10 @@ def main(argv: list[str] | None = None) -> None:
         if name == "simulate":
             sp.add_argument("--out", default=None, help="output folder override")
         sp.set_defaults(fn=fn)
+
+    tr = sub.add_parser("train", help="Phase 4: demand recovery + quantile forecasters + reports")
+    tr.add_argument("--no-stress", action="store_true", help="skip the censoring stress test")
+    tr.set_defaults(fn=cmd_train)
 
     ev = sub.add_parser("eval", help="Phase 3: score policies on the test window + trade-off curve")
     ev.add_argument("--policies", nargs="+", default=["p0", "p1"])

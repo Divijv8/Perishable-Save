@@ -36,15 +36,22 @@ def window_kpis(
     cost = res.pairs["unit_cost"].to_numpy()[m]
     price = res.world.price.reshape(P, D)[m, sl]
     sold_d = res.sold[m, sl].sum(axis=2)
+    # Fill rate is judged on the demand that existed anyway; extra buyers pulled
+    # in by a markdown don't count as "availability".
+    base_d = res.base_sold[m, sl].sum(axis=2)
+    induced = int(res.induced_sold[m, sl].sum())
+    md_units = int(res.markdown_units[m, sl].sum())
+    md_value = float(res.markdown_value[m, sl].sum())
     demand_d = res.true_demand[m, sl].sum(axis=2)
     received = res.received[m, sl]
     waste_d = res.expired[m, sl] + res.damaged[m, sl]
 
     available = on_hand_at_day_start(res, start)[m].sum() + received.sum()
     sold = sold_d.sum()
+    base_sold = base_d.sum()
     demand = demand_d.sum()
     waste_units = waste_d.sum()
-    revenue = float((sold_d * price).sum())
+    revenue = float((sold_d * price).sum()) - md_value
     purchase = float((received.sum(axis=1) * cost).sum())
     waste_value = float((waste_d.sum(axis=1) * cost).sum())
     on_hand = res.on_hand_end[m, sl]
@@ -59,9 +66,9 @@ def window_kpis(
         "units_expired": int(res.expired[m, sl].sum()),
         "units_damaged": int(res.damaged[m, sl].sum()),
         "true_demand": int(demand),
-        "lost_sales_units": int(demand - sold),
+        "lost_sales_units": int(demand - base_sold),
         "waste_pct": round(100 * waste_units / max(available, 1), 2),
-        "fill_rate_pct": round(100 * sold / max(demand, 1), 2),
+        "fill_rate_pct": round(100 * base_sold / max(demand, 1), 2),
         "stockout_hours": so_hours,
         "stockout_hours_pct": round(100 * so_hours / max(total_hours, 1), 2),
         "avg_units_on_hand": round(float(on_hand.mean()) * int(m.sum()), 1),
@@ -69,6 +76,9 @@ def window_kpis(
         "revenue_inr": round(revenue, 0),
         "purchase_cost_inr": round(purchase, 0),
         "gross_profit_inr": round(revenue - purchase, 0),
+        "markdown_units": md_units,
+        "markdown_induced_units": induced,
+        "markdown_value_inr": round(md_value, 0),
     }
 
 
