@@ -10,8 +10,9 @@ from perishable_save.forecast.train import (
     recovery_report,
     split_days,
     train_forecaster,
+    use_forecaster,
 )
 
 __all__ = ["FEATURES", "FeatureContext", "features_at", "QUANTILES", "QuantileForecaster",
            "TrainedForecaster", "forecast_report", "get_forecaster", "p0_history",
-           "recovery_report", "split_days", "train_forecaster"]
+           "recovery_report", "split_days", "train_forecaster", "use_forecaster"]

@@ -23,8 +23,8 @@ python -m perishable_save all     # generate world -> simulate P0 -> figures  (~
 python -m perishable_save train   # demand recovery + LightGBM forecasters + stress test (~2.5 min)
 python -m perishable_save eval --policies p0 p1 p2 p3 p3cr p4 p5   # scores, curves, ablation (~4 min)
 python -m perishable_save app-data   # copy the eval results into app/data for the dashboard
-streamlit run app/streamlit_app.py    # the dashboard; opens on tonight's order (first visit ~40 s)
-pytest                            # 69 tests (add -m "not app" to skip the 1-min page renders)
+streamlit run app/streamlit_app.py    # the dashboard; opens on tonight's order
+pytest                            # 70 tests (add -m "not app" to skip the 1-min page renders)
 ```
 
 Individual steps: `python -m perishable_save generate | simulate --policy p0 | plots | train | eval`
@@ -110,12 +110,12 @@ Each step adds one idea on top of the previous one, and each is re-tuned to the 
 
 *Coriander at the Residential Hub: gut feel bins 19.6% of it, P5 2.3%, and the shelf is empty fewer hours.*
 
-**How it stays fast.** The sweep results (about 4 min to compute) are exported once to `app/data/` with `python -m perishable_save app-data`. That folder is committed, so the app never re-runs the sweeps. The world (0.1 s), the forecaster (about 15 s) and each policy replay (1–3 s) are computed on first use and cached for the whole server. Playground scenarios are cached by their slider values.
+**How it stays fast.** The sweep results (about 4 min to compute) are exported once to `app/data/` with `python -m perishable_save app-data`. The same command also saves the trained forecaster (`forecaster.pkl`, 8.5 MB) and the order desk, P5's nightly working for the test window (`order_desk.npz`, 0.5 MB). That folder is committed, so the app never re-runs the sweeps, never trains a model, and opens Tonight's order in about 5 s on a cold start instead of about 35 s. That matters on the free cloud tier, which throttles CPU-heavy apps. Only the explorer's and playground's policy replays (1–3 s each) run live; they are cached for the whole server, and playground scenarios are cached by their slider values.
 
 **Deploying to Streamlit Community Cloud** (needs your GitHub account, so it's a manual step):
-1. Commit `app/`, `app/data/`, `.streamlit/config.toml` and `requirements.txt`, then push.
+1. Commit `app/`, `app/data/` (including `forecaster.pkl` and `order_desk.npz`), `.streamlit/config.toml` and `requirements.txt`, then push.
 2. At [share.streamlit.io](https://share.streamlit.io), choose *Create app → from GitHub*, pick this repo, branch `main`, main file `app/streamlit_app.py`, and Python 3.12 under *Advanced settings*.
-3. Open the URL on your phone. The first visitor after a cold start waits about 40 s while the model trains and the order desk replays the year; after that it's instant.
+3. Open the URL on your phone. After a cold start the first page takes a few seconds; after that it's instant. If you change the policies or the eval, re-run `python -m perishable_save app-data` and commit `app/data/` again.
 
 ### Phase 4 insight: your sales data is lying to you
 

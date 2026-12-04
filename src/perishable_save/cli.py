@@ -178,10 +178,13 @@ def cmd_all(args) -> None:
 
 
 def cmd_app_data(args) -> None:
-    from perishable_save.dashboard.data import export_app_data
+    from perishable_save.dashboard.data import export_app_data, export_app_models
 
     for p in export_app_data():
         print(f"  wrote {p.relative_to(PROJECT_ROOT)}")
+    print("[app-data] training the forecaster and replaying P5's nights (~30 s)...")
+    for p in export_app_models():
+        print(f"  wrote {p.relative_to(PROJECT_ROOT)} ({p.stat().st_size / 1e6:.1f} MB)")
     print("[app-data] done. Run the dashboard with: streamlit run app/streamlit_app.py")
 
 

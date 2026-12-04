@@ -148,6 +148,11 @@ def get_forecaster(world: World, variant: str) -> TrainedForecaster:
     return _MODELS[key]
 
 
+def use_forecaster(world: World, tf: TrainedForecaster) -> None:
+    """Hand a ready model (e.g. loaded from disk) to every later `get_forecaster` call."""
+    _MODELS[(id(world), tf.variant)] = tf
+
+
 # ----------------------------------------------------------------------------
 # Offline evaluation against the hidden truth
 # ----------------------------------------------------------------------------

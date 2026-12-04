@@ -18,11 +18,12 @@ def world():
     return data.build_world()
 
 
-@st.cache_resource(show_spinner="Training the demand forecaster (one-off, about 15 s)...")
+@st.cache_resource(show_spinner="Loading the demand forecaster...")
 def forecaster():
     from perishable_save.forecast import get_forecaster
 
-    return get_forecaster(world(), "recovered")
+    # Shipped in app/data; train here only if that file is missing or won't load.
+    return data.load_forecaster(world()) or get_forecaster(world(), "recovered")
 
 
 def window() -> tuple[int, int]:
@@ -46,11 +47,14 @@ def scenario(lead_extra_days: int, fefo: float | None, markdown_depth: float,
     return data.scenario_table(runs)
 
 
-@st.cache_resource(show_spinner="Preparing the order desk (first visit only, about 30 s)...")
+@st.cache_resource(show_spinner="Loading tonight's orders...")
 def order_desk():
-    """P5 replayed with its nightly working kept, at the evaluated setting."""
-    from perishable_save.dashboard.orders import build_order_desk
+    """P5's nightly working at the evaluated setting: shipped in app/data, else replayed."""
+    from perishable_save.dashboard.orders import build_order_desk, load_order_desk
 
+    path = data.APP_DATA / data.ORDER_DESK_FILE
+    if path.exists():
+        return load_order_desk(world(), path)
     forecaster()
     return build_order_desk(world(), **data.matched_params(results().headline, "p5"))
 

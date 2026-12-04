@@ -10,6 +10,7 @@ text: every note maps to a specific number in the plan.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -19,6 +20,7 @@ from perishable_save.eval.backtest import eval_window
 from perishable_save.policy import SwitchPolicy, make_policy
 from perishable_save.policy.base import OrderState, Policy
 from perishable_save.sim import SimResult, simulate
+from perishable_save.sim.engine import build_pairs
 from perishable_save.sim.inventory import round_orders
 
 BUSIER, QUIETER = 1.25, 0.75   # flag a demand change vs last week beyond +25% / -25%
@@ -56,25 +58,77 @@ class _Recorder(Policy):
 
 @dataclass
 class OrderDesk:
-    """A P5 run plus its nightly working, ready to be sliced by store and night."""
+    """P5's nightly working plus the daily store log, ready to slice by store and night.
+
+    Built by replaying the year (`build_order_desk`, ~30 s) or loaded from the
+    file that `save` writes (`load_order_desk`, instant). The dashboard uses the
+    file so a cold start on a small cloud CPU doesn't re-run the simulation.
+    """
 
     world: World
-    result: SimResult
+    pairs: pd.DataFrame
     plans: dict[int, dict] = field(repr=False)
+    daily: dict[str, np.ndarray] = field(repr=False)   # (P, D): ordered, sold, binned, ...
+    result: SimResult | None = field(default=None, repr=False)   # only when replayed
 
     @property
     def nights(self) -> list[int]:
         """Days whose closing-time order P5 placed (the night before go-live onwards)."""
-        return sorted(d for d in self.plans if d + 1 < self.result.received.shape[1])
+        return sorted(self.plans)
 
     def date(self, day: int) -> pd.Timestamp:
         return self.world.calendar.dates[day]
+
+    def save(self, path: Path) -> Path:
+        nights = self.nights
+        arrays = {"nights": np.array(nights)}
+        for key in PLAN_KEYS:
+            arrays[f"plan_{key}"] = np.stack([self.plans[d][key] for d in nights])
+        for key, a in self.daily.items():
+            arrays[f"daily_{key}"] = a
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(path, **arrays)
+        return path
+
+
+# What the order sheet reads from each night's plan; all (P,) or (P, B) arrays.
+PLAN_KEYS = ("median", "target", "on_hand", "expire_before", "cap", "uncapped", "rounded_down",
+             "inventory", "on_the_way", "week_sales", "gut_feel", "markdown")
+
+
+def _daily(res: SimResult) -> dict[str, np.ndarray]:
+    """The store's daily log per pair: only what the order desk shows."""
+    return {
+        "ordered": res.ordered,
+        "sold": res.sold.sum(axis=-1),
+        "binned": res.expired + res.damaged,
+        "empty_hours": (res.on_hand_end == 0).sum(axis=-1),
+        "sold_on_markdown": res.markdown_units,
+    }
 
 
 def build_order_desk(world: World, **p5_params) -> OrderDesk:
     rec = _Recorder(world, **p5_params)
     res = simulate(world, rec)
-    return OrderDesk(world, res, rec.plans)
+    D = res.received.shape[1]
+    plans = {}
+    for d, plan in rec.plans.items():
+        if d + 1 >= D:
+            continue
+        md = plan["markdown"]
+        plan["markdown"] = (np.zeros(plan["inventory"].shape) if md is None else
+                            np.broadcast_to(np.atleast_2d(md), plan["inventory"].shape).copy())
+        plans[d] = plan
+    return OrderDesk(world, res.pairs, plans, _daily(res), res)
+
+
+def load_order_desk(world: World, path: Path) -> OrderDesk:
+    with np.load(path) as z:
+        nights = z["nights"].tolist()
+        plans = {d: {key: z[f"plan_{key}"][i] for key in PLAN_KEYS}
+                 for i, d in enumerate(nights)}
+        daily = {k.removeprefix("daily_"): z[k] for k in z.files if k.startswith("daily_")}
+    return OrderDesk(world, build_pairs(world), plans, daily)
 
 
 # ----------------------------------------------------------------------------
@@ -129,8 +183,8 @@ def _note(r: pd.Series) -> str:
 def order_sheet(desk: OrderDesk, day: int, store_id: str) -> pd.DataFrame:
     """One row per item at `store_id` for the order placed at closing on `day`."""
     plan = desk.plans[day]
-    res, w = desk.result, desk.world
-    pairs = res.pairs
+    w = desk.world
+    pairs = desk.pairs
     m = (pairs["store_id"] == store_id).to_numpy()
     idx = np.flatnonzero(m)
     lead = pairs["lead_time_days"].to_numpy()[idx]
@@ -151,7 +205,7 @@ def order_sheet(desk: OrderDesk, day: int, store_id: str) -> pd.DataFrame:
     df["demand_plan_for"] = np.round(plan["target"][idx])
     df["daily_demand"] = plan["median"][idx] / protection
     df["week_sales"] = plan["week_sales"][idx]
-    df["order_units"] = res.ordered[idx, day]
+    df["order_units"] = desk.daily["ordered"][idx, day]
     df["order_cases"] = -(-df["order_units"] // case)
     df["order_cost"] = df["order_units"] * df["unit_cost"]
     df["gut_feel_units"] = round_orders(plan["gut_feel"][idx], case, moq)
@@ -170,12 +224,9 @@ def markdown_list(desk: OrderDesk, day: int, store_id: str) -> pd.DataFrame:
     """Batches to show at a discount tomorrow (day + 1), from tonight's plan."""
     plan = desk.plans[day]
     md = plan["markdown"]
-    pairs = desk.result.pairs
+    pairs = desk.pairs
     cols = ["sku_id", "name", "category", "units", "days_left", "discount", "price_now",
             "price_marked_down"]
-    if md is None:
-        return pd.DataFrame(columns=cols)
-    md = np.broadcast_to(np.atleast_2d(md), plan["inventory"].shape)
     S, K, D = desk.world.shape
     price = desk.world.price.reshape(S * K, D)[:, min(day + 1, D - 1)]
     rows = []
@@ -195,14 +246,11 @@ def markdown_list(desk: OrderDesk, day: int, store_id: str) -> pd.DataFrame:
 
 def day_recap(desk: OrderDesk, day: int, store_id: str) -> pd.DataFrame:
     """What the store saw today (POS and shelf only - no hidden demand)."""
-    res = desk.result
-    pairs = res.pairs
+    pairs = desk.pairs
     idx = np.flatnonzero((pairs["store_id"] == store_id).to_numpy())
     df = pairs.loc[idx, ["sku_id", "name", "category"]].reset_index(drop=True)
-    df["sold"] = res.sold[idx, day].sum(axis=1)
-    df["binned"] = res.expired[idx, day] + res.damaged[idx, day]
-    df["empty_hours"] = (res.on_hand_end[idx, day] == 0).sum(axis=1)
-    df["sold_on_markdown"] = res.markdown_units[idx, day]
+    for key in ("sold", "binned", "empty_hours", "sold_on_markdown"):
+        df[key] = desk.daily[key][idx, day]
     return df
 
 

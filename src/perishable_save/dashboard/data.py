@@ -6,14 +6,20 @@ Two kinds of data:
   them takes ~4 minutes of sweeps, so ``export_app_data`` copies the output of
   ``python -m perishable_save eval`` into ``app/data/``. That folder is
   committed, so a cloud deploy starts instantly.
+* **Prebuilt models** (``export_app_models``): the trained forecaster and the
+  store order desk (P5's nightly working for the test window). Building them
+  takes ~30 s on a laptop but minutes on a throttled free cloud CPU, so they
+  ship in ``app/data/`` too and the app falls back to building them only if
+  the files are missing or won't load.
 * **Live simulations** (a store x SKU timeline, the policy playground). Each
-  run takes 1-3 s; the forecaster trains once (~10 s) and the app caches it.
+  run takes 1-3 s and the app caches it.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import json
+import pickle
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +37,8 @@ from perishable_save.sim.metrics import on_hand_at_day_start, window_kpis
 EVAL_DIR = PROJECT_ROOT / "data" / "sim" / "eval"
 APP_DATA = PROJECT_ROOT / "app" / "data"
 RESULT_FILES = ("headline.json", "curves.csv", "ablation.csv", "by_category.csv", "metrics.csv")
+FORECASTER_FILE = "forecaster.pkl"     # our own model, written by export_app_models
+ORDER_DESK_FILE = "order_desk.npz"
 
 # Policies the dashboard can replay. P2 / P3cr live in the ablation numbers only.
 DASH_POLICIES = ("p0", "p1", "p3", "p4", "p5")
@@ -57,6 +65,36 @@ def export_app_data(src: Path = EVAL_DIR, dst: Path = APP_DATA) -> list[Path]:
         shutil.copy2(src / f, dst / f)
         out.append(dst / f)
     return out
+
+
+def export_app_models(dst: Path = APP_DATA) -> list[Path]:
+    """Train the forecaster and replay P5's nights once, and save both for the app."""
+    from perishable_save.dashboard.orders import build_order_desk
+    from perishable_save.forecast import get_forecaster
+
+    world = build_world()
+    tf = get_forecaster(world, "recovered")
+    dst.mkdir(parents=True, exist_ok=True)
+    model = dst / FORECASTER_FILE
+    model.write_bytes(pickle.dumps(tf, protocol=pickle.HIGHEST_PROTOCOL))
+    headline = load_results(dst).headline
+    desk = build_order_desk(world, **matched_params(headline, "p5"))
+    return [model, desk.save(dst / ORDER_DESK_FILE)]
+
+
+def load_forecaster(world: World, src: Path = APP_DATA):
+    """The shipped forecaster, registered for `world`; None if missing or unreadable."""
+    from perishable_save.forecast import use_forecaster
+
+    path = src / FORECASTER_FILE
+    if not path.exists():
+        return None
+    try:
+        tf = pickle.loads(path.read_bytes())    # written by export_app_models, not user input
+    except Exception:                           # e.g. a library version mismatch
+        return None
+    use_forecaster(world, tf)
+    return tf
 
 
 @dataclass

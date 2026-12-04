@@ -1,6 +1,7 @@
 """Phase 6: dashboard data layer + every page renders without errors."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from perishable_save.dashboard import data
@@ -140,3 +141,31 @@ def test_markdowns_and_recap(desk):
     assert recap["empty_hours"].between(0, 24).all()
     assert recap["binned"].sum() == (desk.result.expired[:, day] + desk.result.damaged[:, day])[
         (desk.result.pairs["store_id"] == "DS-01").to_numpy()].sum()
+
+
+@pytest.mark.app
+def test_shipped_app_files_match_a_fresh_build(desk, tmp_path):
+    """app/data/order_desk.npz and forecaster.pkl are what the code builds today."""
+    from perishable_save.dashboard import orders
+    from perishable_save.forecast import get_forecaster
+
+    shipped = orders.load_order_desk(desk.world, data.APP_DATA / data.ORDER_DESK_FILE)
+    again = orders.load_order_desk(desk.world, desk.save(tmp_path / "desk.npz"))
+    assert shipped.nights == desk.nights == again.nights
+    for day in (desk.nights[0], desk.nights[8], desk.nights[-1]):
+        for other in (shipped, again):
+            pd.testing.assert_frame_equal(orders.order_sheet(other, day, "DS-02"),
+                                          orders.order_sheet(desk, day, "DS-02"))
+            pd.testing.assert_frame_equal(orders.markdown_list(other, day, "DS-02"),
+                                          orders.markdown_list(desk, day, "DS-02"))
+            pd.testing.assert_frame_equal(orders.day_recap(other, day, "DS-02"),
+                                          orders.day_recap(desk, day, "DS-02"))
+
+    trained = get_forecaster(desk.world, "recovered")
+    w2 = data.build_world()
+    loaded = data.load_forecaster(w2)
+    assert loaded is not None and get_forecaster(w2, "recovered") is loaded
+    hist = desk.result.sold.sum(axis=-1).astype(float)
+    day = desk.nights[8]
+    assert np.allclose(loaded.quantile_grid(hist, day), trained.quantile_grid(hist, day))
+    assert data.load_forecaster(w2, tmp_path) is None            # missing file -> train instead
