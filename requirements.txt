@@ -1,3 +1,5 @@
+# Runtime + dashboard. Streamlit Community Cloud installs from this file.
+# For development: pip install -e ".[dev,app]"
 numpy>=1.26
 pandas>=2.1
 pyarrow>=14
@@ -6,7 +8,5 @@ pydantic>=2.5
 pyyaml>=6
 scipy>=1.11
 lightgbm>=4.0
-# dev
-pytest>=8
-ruff>=0.5
-pre-commit>=3
+streamlit>=1.40
+plotly>=5.20

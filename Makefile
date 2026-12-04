@@ -3,10 +3,10 @@ PY ?= python
 
 POLICY ?= p1
 
-.PHONY: install data sim plots train eval eval-all all test lint
+.PHONY: install data sim plots train eval eval-all app-data app all test lint
 
 install:
-	$(PY) -m pip install -e ".[dev]"
+	$(PY) -m pip install -e ".[dev,app]"
 
 data:            ## Phase 1: catalogue, calendar, true demand
 	$(PY) -m perishable_save generate
@@ -25,6 +25,12 @@ eval:            ## Phase 3+: P0 vs $(POLICY) on the test window + trade-off cur
 
 eval-all:        ## Every policy P0-P5 with sweeps + the Phase 5 ablation (~4 min)
 	$(PY) -m perishable_save eval --policies p0 p1 p2 p3 p3cr p4 p5
+
+app-data:        ## Phase 6: copy eval results into app/data (committed, so the deploy starts fast)
+	$(PY) -m perishable_save app-data
+
+app:             ## Phase 6: run the dashboard locally
+	$(PY) -m streamlit run app/streamlit_app.py
 
 all:             ## Everything end-to-end
 	$(PY) -m perishable_save all

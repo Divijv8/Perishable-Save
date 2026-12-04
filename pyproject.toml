@@ -21,6 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5", "pre-commit>=3"]
+app = ["streamlit>=1.40", "plotly>=5.20"]
 
 [project.scripts]
 perishable-save = "perishable_save.cli:main"
@@ -38,3 +39,4 @@ select = ["E", "F", "I", "B", "UP", "NPY"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = ["app: renders the Streamlit pages (trains the forecaster once, ~1 min); skip with -m 'not app'"]

@@ -49,6 +49,8 @@ class SimResult:
     induced_sold: np.ndarray | None = None    # (P, D, 24) extra units sold *because* of a discount
     markdown_units: np.ndarray | None = None  # (P, D) units sold at a discount (base + induced)
     markdown_value: np.ndarray | None = None  # (P, D) INR given away as discount
+    # (P, D, R) stock left at closing time by sellable days left (bucket 0 dies tonight)
+    stock_by_age: np.ndarray | None = None
 
     def __post_init__(self):
         P, D = self.received.shape
@@ -145,6 +147,7 @@ def simulate(world: World, policy: Policy, seed_offset: int = 0) -> SimResult:
     base_sold = np.zeros((P, D, 24), dtype=np.int32)
     md_units = np.zeros((P, D), dtype=np.int64)
     md_value = np.zeros((P, D))
+    stock_by_age = np.zeros((P, D, R), dtype=np.int32)
 
     receipt_hour = cfg.sim.receipt_hour
 
@@ -207,6 +210,7 @@ def simulate(world: World, policy: Policy, seed_offset: int = 0) -> SimResult:
                 md_value[:, d] += (take * md).sum(axis=1) * price[:, d]
             on_hand_end[:, d, h] = inv.sum(axis=1)
 
+        stock_by_age[:, d] = inv
         # Managers (and policies) forecast *base* demand: units pulled in by a
         # discount are tagged in the POS and kept out of the history.
         sales_hist[:, d] = base_sold[:, d].sum(axis=1)
@@ -255,4 +259,5 @@ def simulate(world: World, policy: Policy, seed_offset: int = 0) -> SimResult:
         induced_sold=induced,
         markdown_units=md_units,
         markdown_value=md_value,
+        stock_by_age=stock_by_age,
     )

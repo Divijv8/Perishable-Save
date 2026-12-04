@@ -5,7 +5,10 @@
     python -m perishable_save plots                 # figures -> reports/figures
     python -m perishable_save train                 # Phase 4: recovery + forecasters + reports
     python -m perishable_save eval --policies p0 p1 p2 p3 p3cr p4 p5  # scores, curves, ablation
+    python -m perishable_save app-data              # Phase 6: copy eval results for the dashboard
     python -m perishable_save all                   # everything
+
+Dashboard: streamlit run app/streamlit_app.py
 """
 
 from __future__ import annotations
@@ -174,6 +177,14 @@ def cmd_all(args) -> None:
     print(json.dumps(kpi_summary(res)["overall"], indent=2))
 
 
+def cmd_app_data(args) -> None:
+    from perishable_save.dashboard.data import export_app_data
+
+    for p in export_app_data():
+        print(f"  wrote {p.relative_to(PROJECT_ROOT)}")
+    print("[app-data] done. Run the dashboard with: streamlit run app/streamlit_app.py")
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="perishable_save", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -202,6 +213,9 @@ def main(argv: list[str] | None = None) -> None:
     ev.add_argument("--baseline", default="p0")
     ev.add_argument("--no-sweep", action="store_true", help="skip the knob sweeps (fast)")
     ev.set_defaults(fn=cmd_eval)
+
+    sub.add_parser("app-data", help="Phase 6: copy eval results into app/data for the dashboard"
+                   ).set_defaults(fn=cmd_app_data)
 
     args = ap.parse_args(argv)
     args.fn(args)

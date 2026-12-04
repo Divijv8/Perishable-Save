@@ -6,7 +6,7 @@
 > Perishable Save simulates a network of dark stores, learns real demand from sales that are cut short by stockouts,
 > and orders each SKU at the quantity that balances the cost of a stockout against the cost of waste.
 
-**Status:** ✅ Phase 0–5 done (synthetic world, simulator, evaluation harness, demand recovery + LightGBM quantile forecasting, per-SKU critical ratios, shelf-life-aware ordering, markdowns) → next: Phase 6 Streamlit dashboard
+**Status:** ✅ Phase 0–6 built (synthetic world, simulator, evaluation harness, demand recovery + LightGBM quantile forecasting, per-SKU critical ratios, shelf-life-aware ordering, markdowns, Streamlit dashboard) → next: deploy the dashboard publicly, then Phase 7 polish + launch
 
 **Headline: 81% less waste than gut-feel ordering and 60% less than the textbook moving-average method, at the same availability** (P5, held-out Nov–Dec test window, synthetic data).
 
@@ -17,16 +17,18 @@
 ```bash
 python -m venv .venv
 .venv/Scripts/activate            # Windows  (macOS/Linux: source .venv/bin/activate)
-pip install -e ".[dev]"
+pip install -e ".[dev,app]"
 
 python -m perishable_save all     # generate world -> simulate P0 -> figures  (~15 s)
 python -m perishable_save train   # demand recovery + LightGBM forecasters + stress test (~2.5 min)
 python -m perishable_save eval --policies p0 p1 p2 p3 p3cr p4 p5   # scores, curves, ablation (~4 min)
-pytest                            # 55 tests: conservation, censoring, recovery, rollout, markdowns, ...
+python -m perishable_save app-data   # copy the eval results into app/data for the dashboard
+streamlit run app/streamlit_app.py    # the dashboard (first explorer visit trains the model, ~40 s)
+pytest                            # 65 tests (add -m "not app" to skip the 1-min page renders)
 ```
 
 Individual steps: `python -m perishable_save generate | simulate --policy p0 | plots | train | eval`
-(or `make data | sim | plots | train | eval POLICY=p3 | eval-all`).
+(or `make data | sim | plots | train | eval POLICY=p3 | eval-all | app-data | app`).
 
 ### Where we are: the gut-feel baseline (P0)
 
@@ -86,6 +88,29 @@ Each step adds one idea on top of the previous one, and each is re-tuned to the 
 - **Markdowns are a waste lever, not a profit lever, at these margins.** They gave away ₹0.68 L in two months, mostly to shoppers who would have bought anyway. That leaves P5 ₹0.3 L below P4 in gross profit. Stores that value waste reduction for its own sake (ESG targets, food-safety risk) will want P5; a store that only cares about profit stops at P4.
 - **The markdown model is simple.** Uplift = base rate × 50% visibility × ((1 − discount)^−elasticity − 1). Shoppers switching from fresh full-price stock to the discounted batch only happens through FEFO picking, so cannibalisation is probably understated.
 - **Damage is a floor no ordering policy removes.** Under P5, about 1,100 units are damaged against 2,300 expired, so a third of the remaining waste is handling, not ordering.
+
+### Phase 6: the dashboard
+
+`streamlit run app/streamlit_app.py` opens four pages:
+
+| Page | What you can do |
+|---|---|
+| **Overview** | Headline numbers, the waste vs fill-rate curve (hover any point for its setting), the ablation and how it works |
+| **Store × SKU explorer** | Pick a store, an item and up to 3 policies. See stock on the shelf hour by hour with empty-shelf hours shaded, units binned per day, and closing stock by days left (tomorrow's bin, visible today) |
+| **Policy playground** | Slow suppliers down by a day or two, change FEFO picking discipline, set the markdown depth, turn P1's and P5's safety dials, then re-run the two-month test for P0, P1 and P5 (about 6 s) |
+| **Waste breakdown** | Gut feel vs any policy by category and store, and the 15 costliest store × items left |
+
+![Dashboard overview](reports/figures/p6_01_dashboard_overview.png)
+![Store x SKU explorer](reports/figures/p6_02_dashboard_explorer.png)
+
+*Coriander at the Residential Hub: gut feel bins 19.6% of it, P5 2.3%, and the shelf is empty fewer hours.*
+
+**How it stays fast.** The sweep results (about 4 min to compute) are exported once to `app/data/` with `python -m perishable_save app-data`. That folder is committed, so the app never re-runs the sweeps. The world (0.1 s), the forecaster (about 15 s) and each policy replay (1–3 s) are computed on first use and cached for the whole server. Playground scenarios are cached by their slider values.
+
+**Deploying to Streamlit Community Cloud** (needs your GitHub account, so it's a manual step):
+1. Commit `app/`, `app/data/`, `.streamlit/config.toml` and `requirements.txt`, then push.
+2. At [share.streamlit.io](https://share.streamlit.io), choose *Create app → from GitHub*, pick this repo, branch `main`, main file `app/streamlit_app.py`, and Python 3.12 under *Advanced settings*.
+3. Open the URL on your phone. The first visitor after a cold start waits about 40 s on the explorer while the model trains; after that it's instant.
 
 ### Phase 4 insight: your sales data is lying to you
 
@@ -373,10 +398,10 @@ Each phase ends with a **concrete artifact** you can show. Times assume about 10
 - [x] Full curve P0–P5 and the ablation table (`data/sim/eval/ablation.csv`, `reports/figures/p5_01_ablation.png`)
 - **Done when:** the headline number is hit (≥ 25% waste reduction at the same fill rate), or the README says honestly what was achieved
 
-### Phase 6: Dashboard (Week 7)
-- [ ] Streamlit app with pages for **Overview** (KPIs, curve), **Store × SKU explorer** (inventory timeline, batch expiry, stockouts), **Policy playground** (sliders for service level, lead time, FEFO %, markdown depth) and **Waste breakdown**
-- [ ] Cache the simulation results so it loads fast
-- [ ] Deploy to Streamlit Community Cloud
+### Phase 6: Dashboard (Week 7) ✅ built, deploy pending
+- [x] Streamlit app with pages for **Overview** (KPIs, curve), **Store × SKU explorer** (inventory timeline, batch expiry, stockouts), **Policy playground** (sliders for service level, lead time, FEFO %, markdown depth) and **Waste breakdown**. Interactive Plotly charts with the same colour system as the report figures, checked at desktop and phone widths
+- [x] Cache the simulation results so it loads fast (exported sweep results + `st.cache_resource` for the world, forecaster and replays)
+- [ ] Deploy to Streamlit Community Cloud (steps above; needs your account)
 - **Done when:** a public URL works on mobile
 
 ### Phase 7: Polish + Launch (Week 8)
@@ -409,10 +434,14 @@ Perishable Save/
 │   ├── policy/                  # p0…p5
 │   ├── eval/                    # backtest, metrics, curves
 │   ├── reports/                 # figure generation
+│   ├── dashboard/               # data layer, Plotly charts, Streamlit caches
 │   ├── config.py                # pydantic-validated config
 │   └── cli.py
+├── .streamlit/config.toml       # light theme (charts are colour-checked on white)
 ├── app/
-│   └── streamlit_app.py
+│   ├── streamlit_app.py         # entry point + navigation
+│   ├── views/                   # overview, explorer, playground, waste
+│   └── data/                    # exported eval results (committed)
 ├── notebooks/                   # exploration only, never the source of truth
 ├── reports/figures/             # charts for README + posts
 └── tests/

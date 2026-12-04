@@ -1,0 +1,11 @@
+# Charts are colour-validated against a white surface, so the app stays light.
+[theme]
+base = "light"
+primaryColor = "#257de0"
+textColor = "#191919"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "viewer"   # hide developer menu items (Deploy, Rerun) from visitors
