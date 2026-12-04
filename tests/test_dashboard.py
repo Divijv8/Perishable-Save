@@ -74,7 +74,7 @@ def test_charts_build(result):
 
 # ---------------------------------------------------------------- the app itself
 @pytest.mark.app
-@pytest.mark.parametrize("view", ["overview", "explorer", "waste", "playground"])
+@pytest.mark.parametrize("view", ["tonight", "overview", "explorer", "waste", "playground"])
 def test_page_renders(view):
     from streamlit.testing.v1 import AppTest
 
@@ -82,3 +82,61 @@ def test_page_renders(view):
     assert not at.exception, [e.value for e in at.exception]
     if view == "overview":
         assert at.metric[0].value.startswith("-")
+
+
+# ---------------------------------------------------------------- the store-facing order desk
+@pytest.fixture(scope="module")
+def desk():
+    from perishable_save.dashboard.orders import build_order_desk
+
+    w = data.build_world()
+    return build_order_desk(w, **data.matched_params(data.load_results().headline, "p5"))
+
+
+@pytest.mark.app
+def test_order_desk_reproduces_p5(desk):
+    """The recorded run is the evaluated P5 run, not a lookalike."""
+    from perishable_save.eval.backtest import eval_window
+
+    start, end = eval_window(desk.world.cfg, desk.world)
+    k = window_kpis(desk.result, start, end)
+    p5 = data.load_results().headline["challengers"]["p5"]["kpis"]
+    assert k["waste_pct"] == p5["waste_pct"] and k["fill_rate_pct"] == p5["fill_rate_pct"]
+    assert desk.nights[0] == start - 1
+    plan = desk.plans[desk.nights[0]]
+    assert {"median", "target", "on_hand", "expire_before", "cap", "uncapped", "rounded_down",
+            "inventory", "on_the_way", "week_sales", "gut_feel", "markdown"} <= plan.keys()
+
+
+@pytest.mark.app
+def test_order_sheet_matches_what_was_ordered(desk):
+    from perishable_save.dashboard import orders
+
+    day = desk.nights[8]
+    sheet = orders.order_sheet(desk, day, "DS-01")
+    assert len(sheet) == len(desk.world.skus)
+    p = np.flatnonzero((desk.result.pairs["store_id"] == "DS-01").to_numpy())
+    assert sheet["order_units"].sum() == desk.result.ordered[p, day].sum()
+    assert (sheet["order_cases"] * sheet["case_pack"] >= sheet["order_units"]).all()
+    assert (sheet["order_units"] % sheet["case_pack"] == 0).all()
+    assert (sheet["arrives"] > desk.date(day)).all()
+    skipped = sheet[sheet["order_units"] == 0]
+    assert (skipped["note"] != "").all()                     # every skip says why
+
+    csv = orders.supplier_csv(sheet, "DS-01", desk.date(day)).decode().splitlines()
+    assert csv[0].startswith("store,order_date,supplier,sku")
+    assert len(csv) - 1 == (sheet["order_units"] > 0).sum()
+
+
+@pytest.mark.app
+def test_markdowns_and_recap(desk):
+    from perishable_save.dashboard import orders
+
+    day = desk.nights[8]
+    md = orders.markdown_list(desk, day, "DS-01")
+    assert (md["discount"] > 0).all() and (md["units"] > 0).all()
+    assert (md["price_marked_down"] < md["price_now"]).all()
+    recap = orders.day_recap(desk, day, "DS-01")
+    assert recap["empty_hours"].between(0, 24).all()
+    assert recap["binned"].sum() == (desk.result.expired[:, day] + desk.result.damaged[:, day])[
+        (desk.result.pairs["store_id"] == "DS-01").to_numpy()].sum()

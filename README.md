@@ -6,7 +6,7 @@
 > Perishable Save simulates a network of dark stores, learns real demand from sales that are cut short by stockouts,
 > and orders each SKU at the quantity that balances the cost of a stockout against the cost of waste.
 
-**Status:** ✅ Phase 0–6 built (synthetic world, simulator, evaluation harness, demand recovery + LightGBM quantile forecasting, per-SKU critical ratios, shelf-life-aware ordering, markdowns, Streamlit dashboard) → next: deploy the dashboard publicly, then Phase 7 polish + launch
+**Status:** ✅ Phase 0–6 built (synthetic world, simulator, evaluation harness, demand recovery + LightGBM quantile forecasting, per-SKU critical ratios, shelf-life-aware ordering, markdowns, Streamlit dashboard with a store manager's order sheet) → next: deploy the dashboard publicly, then Phase 7 polish + launch
 
 **Headline: 81% less waste than gut-feel ordering and 60% less than the textbook moving-average method, at the same availability** (P5, held-out Nov–Dec test window, synthetic data).
 
@@ -23,8 +23,8 @@ python -m perishable_save all     # generate world -> simulate P0 -> figures  (~
 python -m perishable_save train   # demand recovery + LightGBM forecasters + stress test (~2.5 min)
 python -m perishable_save eval --policies p0 p1 p2 p3 p3cr p4 p5   # scores, curves, ablation (~4 min)
 python -m perishable_save app-data   # copy the eval results into app/data for the dashboard
-streamlit run app/streamlit_app.py    # the dashboard (first explorer visit trains the model, ~40 s)
-pytest                            # 65 tests (add -m "not app" to skip the 1-min page renders)
+streamlit run app/streamlit_app.py    # the dashboard; opens on tonight's order (first visit ~40 s)
+pytest                            # 69 tests (add -m "not app" to skip the 1-min page renders)
 ```
 
 Individual steps: `python -m perishable_save generate | simulate --policy p0 | plots | train | eval`
@@ -91,14 +91,19 @@ Each step adds one idea on top of the previous one, and each is re-tuned to the 
 
 ### Phase 6: the dashboard
 
-`streamlit run app/streamlit_app.py` opens four pages:
+`streamlit run app/streamlit_app.py` opens on the page a store manager would use, with the analysis behind it under *Results*.
 
 | Page | What you can do |
 |---|---|
+| **Tonight's order** (Store) | Pick a store and a closing date. Get the order to place tonight in supplier cases, when each line arrives, what's on the shelf and on order, and the forecast it covers. Below that: a short list of reasons where the order differs from the obvious one (a case skipped because it would mostly expire, a festival or match night coming up, stock likely to die unsold not counted), the batches to mark down tomorrow at 20% or 40% off, and a recap of today (sold, binned, items that ran out). One click downloads the order as a supplier CSV |
 | **Overview** | Headline numbers, the waste vs fill-rate curve (hover any point for its setting), the ablation and how it works |
 | **Store × SKU explorer** | Pick a store, an item and up to 3 policies. See stock on the shelf hour by hour with empty-shelf hours shaded, units binned per day, and closing stock by days left (tomorrow's bin, visible today) |
 | **Policy playground** | Slow suppliers down by a day or two, change FEFO picking discipline, set the markdown depth, turn P1's and P5's safety dials, then re-run the two-month test for P0, P1 and P5 (about 6 s) |
 | **Waste breakdown** | Gut feel vs any policy by category and store, and the 15 costliest store × items left |
+
+![Tonight's order](reports/figures/p6_00_tonight.png)
+
+*Every number on this page comes from the same P5 run that is scored above (1.68% waste, 97.6% fill). The notes are fixed rules tied to a number in the plan, not generated text.*
 
 ![Dashboard overview](reports/figures/p6_01_dashboard_overview.png)
 ![Store x SKU explorer](reports/figures/p6_02_dashboard_explorer.png)
@@ -110,7 +115,7 @@ Each step adds one idea on top of the previous one, and each is re-tuned to the 
 **Deploying to Streamlit Community Cloud** (needs your GitHub account, so it's a manual step):
 1. Commit `app/`, `app/data/`, `.streamlit/config.toml` and `requirements.txt`, then push.
 2. At [share.streamlit.io](https://share.streamlit.io), choose *Create app → from GitHub*, pick this repo, branch `main`, main file `app/streamlit_app.py`, and Python 3.12 under *Advanced settings*.
-3. Open the URL on your phone. The first visitor after a cold start waits about 40 s on the explorer while the model trains; after that it's instant.
+3. Open the URL on your phone. The first visitor after a cold start waits about 40 s while the model trains and the order desk replays the year; after that it's instant.
 
 ### Phase 4 insight: your sales data is lying to you
 

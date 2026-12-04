@@ -46,6 +46,15 @@ def scenario(lead_extra_days: int, fefo: float | None, markdown_depth: float,
     return data.scenario_table(runs)
 
 
+@st.cache_resource(show_spinner="Preparing the order desk (first visit only, about 30 s)...")
+def order_desk():
+    """P5 replayed with its nightly working kept, at the evaluated setting."""
+    from perishable_save.dashboard.orders import build_order_desk
+
+    forecaster()
+    return build_order_desk(world(), **data.matched_params(results().headline, "p5"))
+
+
 def header(title: str, subtitle: str) -> None:
     st.title(title)
     st.caption(subtitle)

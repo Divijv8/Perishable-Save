@@ -71,6 +71,8 @@ class SmartNewsvendor(Policy):
         base = np.array([sched.get(int(k), 0.0) for k in days_left])
         self.md_template = np.where(days_left[None, :] < self.shelf[:, None], base[None, :], 0.0)
         self._md_for: tuple[int, np.ndarray] | None = None
+        # The working behind the most recent order, for the store-facing order sheet.
+        self.last_plan: dict | None = None
 
     # ------------------------------------------------------------------
     def order(self, state: OrderState) -> np.ndarray:
@@ -81,6 +83,19 @@ class SmartNewsvendor(Policy):
         grid = fc.quantile_grid(series, state.day)            # (P, G) protection demand
         target = interp_grid(grid, fc.model.quantiles, self.tau)
         position = state.on_hand + state.on_order
+        P = len(target)
+        self.last_plan = {
+            "day": state.day,
+            "median": grid[:, self.median_idx].copy(),   # expected demand until next delivery
+            "target": target,                            # plan-for level (tau-quantile)
+            "tau": self.tau,
+            "on_hand": state.on_hand.astype(float),
+            "on_order": state.on_order.astype(float),
+            "expire_before": np.zeros(P),
+            "cap": np.full(P, np.inf),
+            "uncapped": np.maximum(target - position, 0.0),
+            "rounded_down": np.zeros(P, dtype=bool),
+        }
         if not (self.shelf_aware or self.markdowns):
             return np.maximum(target - position, 0.0)
 
@@ -98,8 +113,12 @@ class SmartNewsvendor(Policy):
         # Never buy more than can sell before the batch dies (older stock sells first).
         q_daily = target / protection
         cap = np.maximum(q_daily * self.rem_new - proj.ahead, 0.0)
+        self.last_plan.update(expire_before=proj.expire_before.copy(), cap=cap,
+                              uncapped=raw.copy())
         raw = np.minimum(raw, cap)
-        return self._round_shelf_aware(raw, eff_pos, grid, state.lead_time)
+        out = self._round_shelf_aware(raw, eff_pos, grid, state.lead_time)
+        self.last_plan["rounded_down"] = out < raw - 1e-9
+        return out
 
     def _demand_samples(self, grid: np.ndarray) -> np.ndarray:
         """(P, N) equally likely protection-period demand draws from the quantile grid.

@@ -16,10 +16,17 @@ if str(_SRC) not in sys.path:
 st.set_page_config(page_title="Perishable Save", page_icon=":material/eco:", layout="wide")
 
 VIEWS = Path(__file__).parent / "views"
-pages = [
-    st.Page(VIEWS / "overview.py", title="Overview", icon=":material/insights:", default=True),
-    st.Page(VIEWS / "explorer.py", title="Store x SKU explorer", icon=":material/inventory_2:"),
-    st.Page(VIEWS / "playground.py", title="Policy playground", icon=":material/tune:"),
-    st.Page(VIEWS / "waste.py", title="Waste breakdown", icon=":material/delete:"),
-]
+pages = {
+    "Store": [
+        st.Page(VIEWS / "tonight.py", title="Tonight's order", icon=":material/receipt_long:",
+                default=True),
+    ],
+    "Results": [
+        st.Page(VIEWS / "overview.py", title="Overview", icon=":material/insights:"),
+        st.Page(VIEWS / "explorer.py", title="Store x SKU explorer",
+                icon=":material/inventory_2:"),
+        st.Page(VIEWS / "playground.py", title="Policy playground", icon=":material/tune:"),
+        st.Page(VIEWS / "waste.py", title="Waste breakdown", icon=":material/delete:"),
+    ],
+}
 st.navigation(pages).run()
