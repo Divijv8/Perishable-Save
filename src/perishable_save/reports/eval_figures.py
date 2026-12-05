@@ -185,6 +185,47 @@ def ablation_chart(rep: EvalReport, out_dir: Path) -> Path:
     return _save(fig, out_dir, "p5_01_ablation.png")
 
 
+SEED_ROWS = ("p0", "p1", "p3", "p3cr", "p4", "p5")   # same steps as the ablation chart
+
+
+def seeds_chart(df, out_dir: Path, published_seed: int = 42) -> Path:
+    """Waste at gut feel's fill rate, one dot per independently generated world."""
+    _style()
+    rows = [p for p in SEED_ROWS if p in set(df["policy"])]
+    seeds = sorted(df["seed"].unique())
+    fig, ax = plt.subplots(figsize=(9, 0.62 * len(rows) + 1.9))
+    vmax = df["waste_pct"].max()
+    for i, pol in enumerate(rows):
+        d = df[(df["policy"] == pol)].dropna(subset=["waste_pct"])
+        color = POLICY_COLOR.get(pol, SERIES[7])
+        jitter = np.linspace(-0.12, 0.12, len(d)) if len(d) > 1 else np.zeros(1)
+        ax.scatter(d["waste_pct"], i + jitter, s=46, color=color, edgecolor="white",
+                   linewidth=1.2, zorder=3)
+        pub = d[d["seed"] == published_seed]
+        if not pub.empty:
+            j = jitter[list(d["seed"]).index(published_seed)]
+            ax.scatter(pub["waste_pct"], [i + j], s=150, facecolor="none", edgecolor=TEXT,
+                       linewidth=1.2, zorder=4)
+        m, sd = d["waste_pct"].mean(), d["waste_pct"].std(ddof=1)
+        ax.plot([m, m], [i - 0.3, i + 0.3], color=TEXT, lw=2, zorder=2)
+        text = f"{m:.2f}% ± {sd:.2f}"
+        if pol != "p0":
+            vs = d["waste_vs_p0_pct"]
+            text += f"   ({vs.mean():+.0f}% vs gut feel, range {vs.min():+.0f} to {vs.max():+.0f})"
+        ax.text(d["waste_pct"].max() + vmax * 0.05, i, text, va="center", fontsize=8.5,
+                color=TEXT)
+    ax.set_yticks(range(len(rows)), [POLICY_LABEL[p] for p in rows])
+    ax.invert_yaxis()
+    ax.set_xlim(0, vmax * 1.75)
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", visible=True)
+    ax.set_xlabel("Waste (% of stock expired or damaged), at gut feel's fill rate")
+    ax.set_title(f"Not a lucky seed: the same ranking in {len(seeds)} independent worlds", pad=22)
+    _subtitle(ax, "Each dot is one simulated year with its own demand, weather and promos; "
+                  "bar = mean, ring = the published run (seed 42)")
+    return _save(fig, out_dir, "p7_01_seeds.png")
+
+
 def make_eval_figures(rep: EvalReport, out_dir: Path) -> list[Path]:
     _style()
     paths = []

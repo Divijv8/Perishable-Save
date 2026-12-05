@@ -121,6 +121,8 @@ def promo_schedule(cfg: Config, S: int, K: int, D: int, rng: np.random.Generator
 # Main entry
 # ----------------------------------------------------------------------------
 def generate_world(cfg: Config) -> World:
+    """Build the synthetic world: stores, SKUs, calendar, prices, promos and the
+    hidden true demand per store x SKU x day x hour (Negative Binomial)."""
     cal = build_calendar(cfg, rng_for(cfg, "calendar"))
     dates = cal.dates
     S, K, D = len(cfg.stores), len(cfg.skus), len(dates)

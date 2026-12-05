@@ -5,6 +5,8 @@
     python -m perishable_save plots                 # figures -> reports/figures
     python -m perishable_save train                 # Phase 4: recovery + forecasters + reports
     python -m perishable_save eval --policies p0 p1 p2 p3 p3cr p4 p5  # scores, curves, ablation
+    python -m perishable_save seeds --jobs 5        # Phase 7: the eval on 5 independent worlds
+    python -m perishable_save carousel              # Phase 7: launch slides -> reports/figures
     python -m perishable_save app-data              # Phase 6: copy eval results for the dashboard
     python -m perishable_save all                   # everything
 
@@ -188,6 +190,37 @@ def cmd_app_data(args) -> None:
     print("[app-data] done. Run the dashboard with: streamlit run app/streamlit_app.py")
 
 
+def cmd_seeds(args) -> None:
+    from perishable_save.eval.seeds import format_summary, seed_study, summarize
+    from perishable_save.reports.eval_figures import seeds_chart
+
+    cfg = load_config(args.config)
+    t = time.perf_counter()
+    print(f"[seeds] full matched-fill eval on worlds {args.seeds} ({args.jobs} at a time; "
+          "each trains its own forecasters, ~4 min)")
+    df = seed_study(cfg, args.seeds, jobs=args.jobs)
+    print(f"[seeds] done in {time.perf_counter() - t:.0f}s")
+    print()
+    print(format_summary(df))
+    out = PROJECT_ROOT / "data" / "sim" / "eval"
+    out.mkdir(parents=True, exist_ok=True)
+    df.to_csv(out / "seeds.csv", index=False)
+    summarize(df).to_csv(out / "seeds_summary.csv")
+    print()
+    print(f"  wrote {(out / 'seeds.csv').relative_to(PROJECT_ROOT)}")
+    fig = seeds_chart(df, PROJECT_ROOT / "reports" / "figures")
+    print(f"  figure {fig.relative_to(PROJECT_ROOT)}")
+
+
+def cmd_carousel(args) -> None:
+    from perishable_save.reports.carousel import make_carousel
+
+    paths = make_carousel()
+    print(f"[carousel] {len(paths) - 1} slides")
+    for p in paths:
+        print(f"  wrote {p.relative_to(PROJECT_ROOT)}")
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="perishable_save", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -216,6 +249,14 @@ def main(argv: list[str] | None = None) -> None:
     ev.add_argument("--baseline", default="p0")
     ev.add_argument("--no-sweep", action="store_true", help="skip the knob sweeps (fast)")
     ev.set_defaults(fn=cmd_eval)
+
+    sd = sub.add_parser("seeds", help="Phase 7: rerun the matched-fill eval on other worlds")
+    sd.add_argument("--seeds", nargs="+", type=int, default=[42, 1, 2, 3, 4])
+    sd.add_argument("--jobs", type=int, default=1, help="worlds to run in parallel")
+    sd.set_defaults(fn=cmd_seeds)
+
+    sub.add_parser("carousel", help="Phase 7: LinkedIn carousel PDF from the committed results"
+                   ).set_defaults(fn=cmd_carousel)
 
     sub.add_parser("app-data", help="Phase 6: copy eval results into app/data for the dashboard"
                    ).set_defaults(fn=cmd_app_data)

@@ -37,6 +37,7 @@ from perishable_save.sim.metrics import on_hand_at_day_start, window_kpis
 EVAL_DIR = PROJECT_ROOT / "data" / "sim" / "eval"
 APP_DATA = PROJECT_ROOT / "app" / "data"
 RESULT_FILES = ("headline.json", "curves.csv", "ablation.csv", "by_category.csv", "metrics.csv")
+OPTIONAL_FILES = ("seeds.csv",)        # `python -m perishable_save seeds`; shown when present
 FORECASTER_FILE = "forecaster.pkl"     # our own model, written by export_app_models
 ORDER_DESK_FILE = "order_desk.npz"
 
@@ -61,7 +62,7 @@ def export_app_data(src: Path = EVAL_DIR, dst: Path = APP_DATA) -> list[Path]:
             "--policies p0 p1 p2 p3 p3cr p4 p5` first")
     dst.mkdir(parents=True, exist_ok=True)
     out = []
-    for f in RESULT_FILES:
+    for f in RESULT_FILES + tuple(f for f in OPTIONAL_FILES if (src / f).exists()):
         shutil.copy2(src / f, dst / f)
         out.append(dst / f)
     return out
@@ -105,6 +106,7 @@ class Results:
     by_category: pd.DataFrame
     metrics: pd.DataFrame
     source: Path
+    seeds: pd.DataFrame | None = None     # the same eval on other worlds, if it was run
 
     @property
     def window_dates(self) -> tuple[str, str]:
@@ -133,6 +135,7 @@ def load_results(folder: Path | None = None) -> Results:
         by_category=pd.read_csv(d / "by_category.csv"),
         metrics=pd.read_csv(d / "metrics.csv"),
         source=d,
+        seeds=pd.read_csv(d / "seeds.csv") if (d / "seeds.csv").exists() else None,
     )
 
 

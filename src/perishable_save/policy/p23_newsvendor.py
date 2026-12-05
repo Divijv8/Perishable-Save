@@ -26,6 +26,9 @@ _LOOKBACK = HISTORY_DAYS + 14
 
 
 class NewsvendorPolicy(Policy):
+    """P2 / P3: order up to the service-level quantile of the LightGBM forecast of
+    demand until the delivery after next. P2 learns from raw sales, P3 from
+    recovered demand; the policy itself is identical."""
     def __init__(self, forecaster, service_level: float = 0.95, name: str = "p2"):
         if not 0 < service_level < 1:
             raise ValueError("service_level must be in (0, 1)")

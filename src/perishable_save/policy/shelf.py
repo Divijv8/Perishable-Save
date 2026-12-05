@@ -20,6 +20,7 @@ import numpy as np
 
 @dataclass
 class Projection:
+    """Where tonight's stock is headed if demand runs at its expected rate."""
     expiring: np.ndarray     # (P, T+1) units projected to expire at the end of offset t
     ahead: np.ndarray        # (P,) older stock still on the shelf when tonight's order lands
     expire_before: np.ndarray  # (P,) projected waste up to and including the arrival day
@@ -33,6 +34,12 @@ def project_expiry(
     lead: np.ndarray,
     horizon: int | None = None,
 ) -> Projection:
+    """Project the shelf forward oldest batch first (FEFO) at `mu_daily` units a day.
+
+    `inv` is stock by days of life left, `pipeline` orders not yet delivered and
+    `rem_new` the life a new delivery arrives with. Returns what expires on each
+    future day, what is still ahead of tonight's order when it lands, and the
+    projected waste before it arrives."""
     P, R = inv.shape
     lead = np.asarray(lead, dtype=int)
     rem_new = np.asarray(rem_new, dtype=int)

@@ -32,6 +32,16 @@ c4.metric("Gross profit", rupees(b["gross_profit_change_inr"]).replace("₹", "+
           help="Change vs gut feel over the test window, after markdown discounts.",
           border=True)
 
+if res.seeds is not None:
+    d = res.seeds[res.seeds["policy"] == best].dropna(subset=["waste_vs_p0_pct"])
+    v = d["waste_vs_p0_pct"]
+    if len(v) > 1:
+        st.caption(f"Not a lucky seed: rerun on {len(v)} independently generated years (new "
+                   f"demand, weather and promos, each with its own trained model), "
+                   f"{charts.SHORT_LABEL[best]} cut waste by {-v.mean():.0f}% ± "
+                   f"{v.std(ddof=1):.0f}% vs gut feel (range {-v.max():.0f}% to "
+                   f"{-v.min():.0f}%), always at gut feel's fill rate.")
+
 st.subheader("Same availability, far less waste")
 st.caption("Each line turns one policy's safety dial from lean to generous. Lower-right is "
            "better. The ring marks today's gut-feel setting. Hover any point for its setting.")

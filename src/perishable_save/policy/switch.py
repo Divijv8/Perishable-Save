@@ -14,6 +14,8 @@ from perishable_save.policy.base import OrderState, Policy
 
 
 class SwitchPolicy(Policy):
+    """Run `before` until `switch_day`, then `after`: a go-live in the middle of the
+    year, so the new policy inherits the shelf and the history the old one left."""
     def __init__(self, before: Policy, after: Policy, switch_day: int):
         self.before = before
         self.after = after

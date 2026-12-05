@@ -43,6 +43,7 @@ CATEGORICAL = ["store", "sku", "category", "profile", "target_dow", "month", "fe
 
 @dataclass
 class FeatureContext:
+    """Per-pair constants and calendar arrays the features are built from."""
     store_idx: np.ndarray
     sku_idx: np.ndarray
     cat_idx: np.ndarray

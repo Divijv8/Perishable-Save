@@ -33,6 +33,13 @@ _N_SAMPLES = 20                          # demand draws for the rounding decisio
 
 
 class SmartNewsvendor(Policy):
+    """P3cr / P4 / P5: the newsvendor with per-SKU costs, shelf life and markdowns.
+
+    Flags switch each idea on: `per_sku_cr` sets each item's quantile from its own
+    Cu / (Cu + Co); `shelf_aware` ignores stock that will expire unsold, caps the
+    order at what can sell before it expires and rounds cases by expected cost;
+    `markdowns` discounts batches projected to expire. The last plan is kept in
+    `last_plan` for the store-facing order sheet."""
     def __init__(
         self,
         forecaster,

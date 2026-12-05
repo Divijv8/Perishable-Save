@@ -3,7 +3,7 @@ PY ?= python
 
 POLICY ?= p1
 
-.PHONY: install data sim plots train eval eval-all app-data app all test lint
+.PHONY: install data sim plots train eval eval-all seeds carousel app-data app all test lint
 
 install:
 	$(PY) -m pip install -e ".[dev,app]"
@@ -25,6 +25,12 @@ eval:            ## Phase 3+: P0 vs $(POLICY) on the test window + trade-off cur
 
 eval-all:        ## Every policy P0-P5 with sweeps + the Phase 5 ablation (~4 min)
 	$(PY) -m perishable_save eval --policies p0 p1 p2 p3 p3cr p4 p5
+
+seeds:           ## Phase 7: the matched-fill eval on 5 independent worlds (~8 min)
+	$(PY) -m perishable_save seeds --jobs 5
+
+carousel:        ## Phase 7: LinkedIn carousel PDF from the committed results
+	$(PY) -m perishable_save carousel
 
 app-data:        ## Phase 6: copy eval results into app/data (committed, so the deploy starts fast)
 	$(PY) -m perishable_save app-data

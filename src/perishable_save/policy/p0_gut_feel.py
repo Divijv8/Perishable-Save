@@ -17,6 +17,9 @@ from perishable_save.policy.base import OrderState, Policy
 
 
 class GutFeelPolicy(Policy):
+    """P0, the store today: today's sales plus a flat buffer (+60%) for each day of
+    cover. After a stock-out it orders from the higher of today and the weekly
+    average, plus 50%, the way a manager pads orders by hand."""
     name = "p0"
 
     def __init__(self, buffer: float = 0.60, panic_bump: float = 0.50, memory_days: int = 7):

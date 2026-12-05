@@ -41,6 +41,8 @@ FIRST_ROW_DAY = 28           # need four weeks of history for the lag features
 
 @dataclass
 class TrainedForecaster:
+    """A quantile model plus what it needs at order time: how to turn POS logs into
+    the demand series it was trained on, and its feature context."""
     variant: str
     ctx: FeatureContext
     shares: np.ndarray          # (P, 24) intra-day profile (for online recovery)
@@ -87,6 +89,10 @@ def build_training_set(series: np.ndarray, ctx: FeatureContext, start: int, end:
 
 def train_forecaster(world: World, history: SimResult, variant: str, train_end: int,
                      num_boost_round: int = 300, quantiles=None) -> TrainedForecaster:
+    """Fit the global quantile model on days before `train_end` of `history`.
+
+    `variant` is 'raw' (learn from sales as recorded) or 'recovered' (sell-out
+    days rebuilt from the hours the item was still in stock)."""
     if variant not in VARIANTS:
         raise ValueError(f"variant must be one of {VARIANTS}")
     pairs = history.pairs
@@ -133,6 +139,7 @@ def split_days(world: World) -> tuple[int, int]:
 
 
 def p0_history(world: World) -> SimResult:
+    """The gut-feel year: the only history a real store would have to learn from."""
     key = id(world)
     if key not in _HISTORY:
         from perishable_save.policy import make_policy
@@ -141,6 +148,8 @@ def p0_history(world: World) -> SimResult:
 
 
 def get_forecaster(world: World, variant: str) -> TrainedForecaster:
+    """The forecaster for `world`, trained on P0's history up to the validation start
+    (cached per world and variant)."""
     key = (id(world), variant)
     if key not in _MODELS:
         val, _ = split_days(world)

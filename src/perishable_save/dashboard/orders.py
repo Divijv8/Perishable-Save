@@ -108,6 +108,7 @@ def _daily(res: SimResult) -> dict[str, np.ndarray]:
 
 
 def build_order_desk(world: World, **p5_params) -> OrderDesk:
+    """Replay the year with P5 (P0 before go-live) and keep each night's plan (~30 s)."""
     rec = _Recorder(world, **p5_params)
     res = simulate(world, rec)
     D = res.received.shape[1]
@@ -123,6 +124,7 @@ def build_order_desk(world: World, **p5_params) -> OrderDesk:
 
 
 def load_order_desk(world: World, path: Path) -> OrderDesk:
+    """The order desk saved by `OrderDesk.save`, for the app's cold start."""
     with np.load(path) as z:
         nights = z["nights"].tolist()
         plans = {d: {key: z[f"plan_{key}"][i] for key in PLAN_KEYS}

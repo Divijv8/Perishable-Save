@@ -53,7 +53,8 @@ def test_scenario_world_changes_only_a_copy(world):
 
 def test_app_results_roundtrip(tmp_path):
     out = data.export_app_data(src=data.APP_DATA, dst=tmp_path)
-    assert {p.name for p in out} == set(data.RESULT_FILES)
+    names = {p.name for p in out}
+    assert set(data.RESULT_FILES) <= names <= set(data.RESULT_FILES + data.OPTIONAL_FILES)
     res = data.load_results(tmp_path)
     assert res.headline["baseline"] == "p0"
     assert {"p0", "p1", "p5"} <= set(res.curves["policy"])

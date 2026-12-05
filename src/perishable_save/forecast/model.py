@@ -38,6 +38,8 @@ def interp_grid(grid: np.ndarray, quantiles, tau) -> np.ndarray:
 
 
 class QuantileForecaster:
+    """One LightGBM booster per quantile, made monotone afterwards so they never cross;
+    any other quantile is interpolated between them."""
     def __init__(self, quantiles=QUANTILES, num_boost_round: int = 300):
         self.quantiles = tuple(sorted(quantiles))
         self.num_boost_round = num_boost_round

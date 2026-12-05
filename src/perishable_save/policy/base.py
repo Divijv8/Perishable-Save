@@ -51,6 +51,8 @@ class OrderState:
 
 
 class Policy(ABC):
+    """One ordering rule. Each night the simulator calls `order` with the store's state;
+    policies that run markdowns also answer `markdown` for the next day."""
     name: str = "base"
 
     @abstractmethod

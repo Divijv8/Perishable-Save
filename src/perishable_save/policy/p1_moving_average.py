@@ -25,6 +25,8 @@ from perishable_save.policy.base import OrderState, Policy
 
 
 class MovingAveragePolicy(Policy):
+    """P1, the textbook baseline: order up to a moving average of sales over the
+    protection period plus z x sigma safety stock for the chosen service level."""
     name = "p1"
 
     def __init__(self, window_days: int = 7, service_level: float = 0.95):

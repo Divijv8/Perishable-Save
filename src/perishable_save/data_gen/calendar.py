@@ -12,6 +12,8 @@ from perishable_save.config import Config
 
 @dataclass
 class Calendar:
+    """One year of days with the events that move demand: rain, festivals, cricket
+    matches, salary weeks."""
     frame: pd.DataFrame          # one row per day (written to calendar.csv)
     dates: pd.DatetimeIndex
     is_rain: np.ndarray          # (D,) bool
@@ -38,6 +40,8 @@ def _simulate_rain(cfg: Config, dates: pd.DatetimeIndex, rng: np.random.Generato
 
 
 def build_calendar(cfg: Config, rng: np.random.Generator) -> Calendar:
+    """Draw the calendar for `cfg` (rain is a Markov chain; festivals and matches
+    come from the config)."""
     dates = pd.date_range(cfg.start_date, periods=cfg.n_days, freq="D")
     D = len(dates)
 

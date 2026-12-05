@@ -30,6 +30,9 @@ SIM_STREAM = 10
 
 @dataclass
 class SimResult:
+    """Everything one policy did over the year, per store x SKU pair (P), day (D)
+    and hour. Hidden `true_demand` is kept next to what the POS saw (`sold`) so
+    evaluation can score against the truth."""
     world: World
     policy_name: str
     pairs: pd.DataFrame
@@ -84,6 +87,12 @@ def build_pairs(world: World) -> pd.DataFrame:
 
 
 def simulate(world: World, policy: Policy, seed_offset: int = 0) -> SimResult:
+    """Run `policy` over the whole calendar, hour by hour.
+
+    Each day: receive deliveries at the receipt hour, sell hourly demand from the
+    shelf (FEFO with each store's compliance rate, plus markdown buyers), apply
+    damage, bin what expired, then place tonight's order through case-pack and
+    MOQ rounding. Deterministic for a given world, policy and `seed_offset`."""
     cfg = world.cfg
     rng = np.random.default_rng([cfg.seed, SIM_STREAM, seed_offset])
     S, K, D = world.shape
