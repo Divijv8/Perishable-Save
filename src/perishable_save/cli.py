@@ -7,6 +7,7 @@
     python -m perishable_save eval --policies p0 p1 p2 p3 p3cr p4 p5  # scores, curves, ablation
     python -m perishable_save seeds --jobs 5        # Phase 7: the eval on 5 independent worlds
     python -m perishable_save carousel              # Phase 7: launch slides -> reports/figures
+    python -m perishable_save export-dataset        # the synthetic worlds as a Kaggle dataset
     python -m perishable_save app-data              # Phase 6: copy eval results for the dashboard
     python -m perishable_save all                   # everything
 
@@ -212,6 +213,19 @@ def cmd_seeds(args) -> None:
     print(f"  figure {fig.relative_to(PROJECT_ROOT)}")
 
 
+def cmd_export_dataset(args) -> None:
+    from perishable_save.data_gen.export import export_dataset
+
+    cfg = load_config(args.config)
+    out = Path(args.out) if args.out else PROJECT_ROOT / "dataset"
+    t = time.perf_counter()
+    paths = export_dataset(cfg, out, args.seeds, args.kaggle_user)
+    size = sum(p.stat().st_size for p in paths) / 1e6
+    print(f"[dataset] {len(paths)} files, {size:.0f} MB in {out} ({time.perf_counter() - t:.0f}s)")
+    print("  upload: kaggle datasets create -p dataset --dir-mode zip   (after setting the id "
+          "in dataset-metadata.json)")
+
+
 def cmd_carousel(args) -> None:
     from perishable_save.reports.carousel import make_carousel
 
@@ -254,6 +268,13 @@ def main(argv: list[str] | None = None) -> None:
     sd.add_argument("--seeds", nargs="+", type=int, default=[42, 1, 2, 3, 4])
     sd.add_argument("--jobs", type=int, default=1, help="worlds to run in parallel")
     sd.set_defaults(fn=cmd_seeds)
+
+    ex = sub.add_parser("export-dataset", help="the synthetic worlds as a documented dataset")
+    ex.add_argument("--seeds", nargs="+", type=int, default=[42, 1, 2, 3, 4])
+    ex.add_argument("--out", default=None, help="output folder (default: dataset/)")
+    ex.add_argument("--kaggle-user", default="YOUR_KAGGLE_USERNAME",
+                    help="your Kaggle username, for the id in dataset-metadata.json")
+    ex.set_defaults(fn=cmd_export_dataset)
 
     sub.add_parser("carousel", help="Phase 7: LinkedIn carousel PDF from the committed results"
                    ).set_defaults(fn=cmd_carousel)

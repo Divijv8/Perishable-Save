@@ -14,6 +14,8 @@ data/raw/*
 data/processed/*
 data/sim/*
 !data/**/.gitkeep
+# Exported Kaggle dataset (rebuild: python -m perishable_save export-dataset)
+/dataset/
 
 # Notebooks
 .ipynb_checkpoints/

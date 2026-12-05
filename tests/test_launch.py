@@ -46,3 +46,29 @@ def test_seeds_chart_and_carousel(tmp_path):
     assert paths[0].suffix == ".pdf" and len(paths) == 9
     from PIL import Image
     assert all(Image.open(p).size == (1080, 1350) for p in paths[1:])
+
+
+def test_dataset_export_tables(cfg, result):
+    """The daily panel adds up to the hourly logs, and the card + notebook are well formed."""
+    import json
+
+    from perishable_save.data_gen.export import daily_panel, data_card, starter_notebook
+
+    d = daily_panel(result)
+    P, D, _ = result.sold.shape
+    assert len(d) == P * D
+    assert d["units_sold"].sum() == result.sold.sum()
+    assert d["true_demand"].sum() == result.true_demand.sum()
+    assert (d["lost_sales"] >= 0).all() and (d["stockout_hours"].between(0, 24)).all()
+
+    nb = starter_notebook(42)
+    json.dumps(nb)
+    for c in nb["cells"]:
+        if c["cell_type"] == "code":
+            compile("".join(c["source"]), "cell", "exec")      # every cell is valid Python
+    stats = [{"seed": 42, "true_demand_units": 1, "units_sold": 1, "demand_hidden_pct": 2.8,
+              "hidden_on_sellout_days_pct": 14.4,
+              "waste_pct": 8.8, "fill_rate_pct": 97.2, "stockout_hours_pct": 4.1,
+              "write_offs_inr": 3e6}]
+    card = data_card(cfg, stats, [42])
+    assert "This data is synthetic" in card and "world_42" in card

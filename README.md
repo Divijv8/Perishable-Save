@@ -3,6 +3,7 @@
 **Dark stores throw away food because they order by feel. Ordering by cost, shelf life and *true* demand cuts that waste by 81% at the same availability.**
 
 [![Live demo](https://img.shields.io/badge/live%20demo-perishable--save.streamlit.app-257de0)](https://perishable-save.streamlit.app)
+[![Kaggle dataset](https://img.shields.io/badge/kaggle-dataset-20beff)](https://www.kaggle.com/datasets/divijverma/dark-store-perishables-synthetic)
 [![CI](https://github.com/Divijv8/Perishable-Save/actions/workflows/ci.yml/badge.svg)](https://github.com/Divijv8/Perishable-Save/actions/workflows/ci.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 
@@ -79,6 +80,10 @@ The [live app](https://perishable-save.streamlit.app) opens on **Tonight's order
 
 The notes are fixed rules, each tied to a number in the plan, and every figure on the page comes from the same run that's scored above. Under *Results* you can replay any store × item hour by hour, compare policies by category and store, and re-run the test with slower suppliers, sloppier FEFO picking or deeper markdowns.
 
+## The dataset
+
+The synthetic worlds are packaged as a standalone dataset with a data card and a starter notebook: 5 worlds × 4 stores × 40 perishables × 365 days, with **what the store recorded next to what shoppers actually wanted**, hour by hour. Real retail data never has that second part. It's public on **[Kaggle](https://www.kaggle.com/datasets/divijverma/dark-store-perishables-synthetic)** (CC BY 4.0); `python -m perishable_save export-dataset` rebuilds it in `dataset/`.
+
 ## Limitations
 
 - **The data is synthetic.** Demand, stores and prices are generated: Negative Binomial demand with festivals, rain, cricket matches, salary weeks and promos, with gut-feel waste landing in the 5–15% range reported for fresh food. That's what makes demand recovery *provable*, since the true demand is known, but the absolute numbers belong to this simulated world. Real POS data is the obvious next step.
@@ -103,7 +108,7 @@ python -m perishable_save eval --policies p0 p1 p2 p3 p3cr p4 p5   # curves + ab
 python -m perishable_save seeds --jobs 5   # the same eval on 5 independent worlds (~8 min)
 python -m perishable_save app-data   # results + trained model + order desk -> app/data
 streamlit run app/streamlit_app.py   # the dashboard
-pytest                               # 72 tests (-m "not app" skips the 1-min page renders)
+pytest                               # 73 tests (-m "not app" skips the 1-min page renders)
 ```
 
 Or `make data | sim | plots | train | eval-all | seeds | app-data | app | test`; `python -m perishable_save carousel` renders the launch slides. Everything is deterministic from `configs/sim.yaml`.
